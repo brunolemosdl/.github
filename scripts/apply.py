@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Apply the engineering standard to repositories: merge settings, labels and the ruleset
-that protects the default branch. Runs with the owner's own `gh` login (admin), never
+that protects the default branch (profile `app`: the `staging` branch, rulesets on `main`,
+`staging` and the version tags, as in the Tenebris Forge handbook's `quality/release.md`). Runs with the owner's own `gh` login (admin), never
 with the agent's App.
 
     python3 scripts/apply.py brunolemosdl/forja            # show what would change
@@ -28,6 +29,10 @@ ADMIN_ROLE = 5  # repository role "admin": may merge a pull request without the 
 
 SETTINGS = {"allow_squash_merge": False, "allow_merge_commit": False, "allow_rebase_merge": True,
             "allow_auto_merge": True, "delete_branch_on_merge": True, "allow_update_branch": True}
+# Apps (handbook `quality/release.md`): work merges into `staging` by rebase, a release merges
+# `staging` into `main` with a merge commit titled by the pull request (`chore(release): vX.Y.Z`).
+APP_SETTINGS = SETTINGS | {"allow_merge_commit": True, "merge_commit_title": "PR_TITLE",
+                           "merge_commit_message": "BLANK", "default_branch": "staging"}
 
 
 def gh(method: str, path: str, body: dict | None = None, ok404: bool = False):
@@ -62,7 +67,74 @@ def ruleset(profile: str, checks: list[str], owner_review: bool = True) -> dict:
             "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": rules}
 
 
+def app_rulesets(checks: list[str], owner_review: bool) -> list[dict]:
+    """`main` takes only reviewed releases, `staging` takes work, and version tags never move."""
+    status = ([{"type": "required_status_checks", "parameters": {
+        "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
+        "required_status_checks": [{"context": c} for c in checks]}}] if checks else [])
+    bypass = [{"actor_id": ADMIN_ROLE, "actor_type": "RepositoryRole", "bypass_mode": "pull_request"}]
+
+    def pr(approvals: int, code_owners: bool, methods: list[str]) -> dict:
+        return {"type": "pull_request", "parameters": {
+            "required_approving_review_count": approvals, "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": code_owners, "require_last_push_approval": False,
+            "required_review_thread_resolution": True, "allowed_merge_methods": methods}}
+
+    def branch(name: str, rules: list[dict]) -> dict:
+        return {"name": name, "target": "branch", "enforcement": "active", "bypass_actors": bypass,
+                "conditions": {"ref_name": {"include": [f"refs/heads/{name}"], "exclude": []}},
+                "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, *rules, *status]}
+
+    return [
+        branch("main", [pr(1, True, ["merge"])]),
+        branch("staging", [pr(0, owner_review, ["rebase", "merge"])]),
+        {"name": "versions", "target": "tag", "enforcement": "active", "bypass_actors": [],
+         "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+         "rules": [{"type": "deletion"}, {"type": "update"}]},
+    ]
+
+
+def apply_app(entry: dict, labels: list[dict], do: bool) -> list[str]:
+    repo = entry["repo"]
+    done: list[str] = []
+    info = gh("GET", f"repos/{repo}")
+    if gh("GET", f"repos/{repo}/branches/staging", ok404=True) is None:
+        done.append("branch + staging (from main)")
+        if do:
+            sha = gh("GET", f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
+            gh("POST", f"repos/{repo}/git/refs", {"ref": "refs/heads/staging", "sha": sha})
+    diff = {k: v for k, v in APP_SETTINGS.items() if info.get(k) != v}
+    if diff:
+        done.append(f"settings {diff}")
+        if do:
+            gh("PATCH", f"repos/{repo}", diff)
+    have = {lb["name"] for lb in gh("GET", f"repos/{repo}/labels?per_page=100")}
+    for lb in labels:
+        if lb["name"] not in have:
+            done.append(f"label + {lb['name']}")
+            if do:
+                gh("POST", f"repos/{repo}/labels", lb)
+    has_caller = gh("GET", f"repos/{repo}/contents/{CALLER}?ref=staging", ok404=True) is not None
+    checks = ([POLICY_CHECK] + entry.get("checks", [])) if has_caller else []
+    current = {r["name"]: r for r in gh("GET", f"repos/{repo}/rulesets")}
+    for want in app_rulesets(checks, entry.get("owner_review", True)):
+        cur = current.get(want["name"])
+        if cur is None:
+            done.append(f"ruleset + {want['name']}")
+            if do:
+                gh("POST", f"repos/{repo}/rulesets", want)
+        elif norm(gh("GET", f"repos/{repo}/rulesets/{cur['id']}")) != norm(want):
+            done.append(f"ruleset ~ {want['name']}")
+            if do:
+                gh("PUT", f"repos/{repo}/rulesets/{cur['id']}", want)
+    if not has_caller:
+        done.append(f"note: no {CALLER} on staging yet, so no check is required")
+    return done
+
+
 def apply(entry: dict, labels: list[dict], do: bool) -> list[str]:
+    if entry["profile"] == "app":
+        return apply_app(entry, labels, do)
     repo, profile = entry["repo"], entry["profile"]
     done: list[str] = []
     info = gh("GET", f"repos/{repo}")

@@ -18,6 +18,10 @@ on:
         description: Expected commit author
         type: string
         default: Bruno Lemos
+      release_flow:
+        description: An app with the staging branch and releases (handbook quality/release.md)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,4 +45,5 @@ jobs:
       - name: Check the pull request against the standard
         env:
           OWNER_NAME: ${{ inputs.owner_name }}
+          RELEASE_FLOW: ${{ inputs.release_flow }}
         run: python3 .standard/scripts/policy.py

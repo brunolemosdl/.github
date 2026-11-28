@@ -94,6 +94,23 @@ manifests and lock files, deploy and infrastructure files.
 A repository starts tagging only when its owner declares the first version done
 (`v1.0.0`, annotated). From then on, semantic versions follow the merged commits.
 
+## Apps: staging and releases
+
+Repositories with the `app` profile in [`repos.json`](repos.json) (the Tenebris Forge
+products) follow the release flow of the Tenebris Forge handbook (`quality/release.md`):
+
+- Work branches start from `staging` and their pull requests target `staging` (rebase);
+  `staging` deploys to the staging environment by itself.
+- A release is prepared by `scripts/release.sh` of the app: the pull request
+  `chore(release): vX.Y.Z` into `staging` (version and `CHANGELOG.md`), then the promotion
+  pull request `chore(release): vX.Y.Z` from `staging` into `main` (merge commit, the owner's
+  approval).
+- Merging into `main` tags `vX.Y.Z` and publishes the GitHub Release; production deploys the
+  tag. Versions start at `v0.1.0`; `v1.0.0` is the launch, declared by the owner.
+- `main` takes pull requests only from `staging`, or from a `fix/` branch for a hotfix, which
+  is merged back into `staging` after its release (`chore(release): merge vX.Y.Z back into
+  staging`). The policy check enforces this when the caller passes `release_flow: true`.
+
 ## Exceptions
 
 - Renovate's branches and commits (no issue behind them).

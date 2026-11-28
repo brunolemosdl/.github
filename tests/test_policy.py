@@ -37,6 +37,20 @@ class Policy(unittest.TestCase):
         self.assertEqual(len(errs), 2)
         self.assertTrue(any("em dash" in e for e in errs) and any("GitHub token" in e for e in errs))
 
+    def test_release_flow(self):
+        flow = policy.check_release_flow
+        self.assertEqual(flow("feat/task-1/a/b", "staging", "feat(a): [TASK-1] b"), ("work", []))
+        self.assertEqual(flow("staging", "main", "chore(release): v0.4.0"), ("promote", []))
+        self.assertTrue(flow("staging", "main", "release v0.4.0")[1])
+        self.assertTrue(flow("feat/task-1/a/b", "main", "feat(a): [TASK-1] b")[1])
+        self.assertEqual(flow("fix/task-2/a/b", "main", "fix(a): [TASK-2] b"), ("hotfix", []))
+        self.assertEqual(flow("release/v0.4.0", "staging", "chore(release): v0.4.0"), ("prepare", []))
+        self.assertEqual(flow("main", "staging", "chore(release): merge v0.4.1 back into staging"), ("back-merge", []))
+        self.assertTrue(flow("feat/task-1/a/b", "develop", "feat(a): [TASK-1] b")[1])
+        self.assertEqual(policy.check_message("a", "chore(release): v0.4.0", OWNER, OWNER, "2"), [])
+        self.assertTrue(policy.RELEASE.match("chore(release): v1.10.0"))
+        self.assertFalse(policy.RELEASE.match("chore(release): v01.0.0"))
+
 
 if __name__ == "__main__":
     unittest.main()
