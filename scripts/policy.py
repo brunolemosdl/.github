@@ -30,6 +30,11 @@ SECRETS = [
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
 ]
+# Apps (release flow, handbook `quality/release.md`): the release commit and the pull requests
+# that prepare, promote and merge back a release carry a version, not a task.
+RELEASE = re.compile(r"^chore\(release\): v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+BACK_MERGE = re.compile(r"^chore\(release\): merge v\d+\.\d+\.\d+ back into staging$")
+RELEASE_BRANCH = re.compile(r"^release/v\d+\.\d+\.\d+$")
 EXEMPT_BRANCHES = ("renovate/", "dependabot/")
 EXEMPT_AUTHORS = ("renovate[bot]", "dependabot[bot]")
 MAX_HEADER = 100
@@ -52,7 +57,7 @@ def check_header(text: str, where: str, task: str | None) -> list[str]:
 def check_message(sha: str, message: str, author: str, owner: str, task: str | None) -> list[str]:
     where = f"commit {sha[:7]}"
     lines = message.rstrip("\n").split("\n")
-    errs = check_header(lines[0], where, task)
+    errs = [] if RELEASE.match(lines[0]) else check_header(lines[0], where, task)
     if owner and author != owner:
         errs.append(f"{where}: author is '{author}', expected '{owner}'")
     if len(lines) > 1:
@@ -91,6 +96,24 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
+def check_release_flow(branch: str, target: str, title: str) -> tuple[str, list[str]]:
+    """Where a pull request may go in an app. Returns its kind ("work", "prepare", "promote",
+    "back-merge" or "hotfix") and the problems found."""
+    if target == "main":
+        if branch == "staging":
+            return "promote", [] if RELEASE.match(title) else [f"title: a promotion is `chore(release): vX.Y.Z` (got '{title}')"]
+        if branch.startswith("fix/"):
+            return "hotfix", []
+        return "work", [f"pull requests into main come only from staging (or a fix/ hotfix), not '{branch}'"]
+    if target == "staging":
+        if branch == "main":
+            return "back-merge", [] if BACK_MERGE.match(title) else [f"title: a back-merge is `chore(release): merge vX.Y.Z back into staging`"]
+        if RELEASE_BRANCH.match(branch):
+            return "prepare", [] if RELEASE.match(title) else [f"title: a release is `chore(release): vX.Y.Z` (got '{title}')"]
+        return "work", []
+    return "work", [f"pull requests go into staging (or main for a release), not '{target}'"]
+
+
 def main() -> int:
     event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
     pr = event["pull_request"]
@@ -101,6 +124,22 @@ def main() -> int:
         print(f"{branch}: exempt from the standard (dependency updates)")
         return 0
     errs: list[str] = []
+    if os.environ.get("RELEASE_FLOW") == "true":
+        kind, errs = check_release_flow(branch, pr["base"]["ref"], title)
+        if kind in ("promote", "back-merge", "prepare"):
+            # promote and back-merge carry commits already checked on their way in
+            if kind == "prepare":
+                log = git("log", "--format=%H%x1f%an%x1f%B%x1e", f"{base}..{head}")
+                for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
+                    sha, author, message = rec.split("\x1f", 2)
+                    if not RELEASE.match(message.split("\n", 1)[0]):
+                        errs.append(f"commit {sha[:7]}: a release branch holds only the release commit")
+                    errs += check_message(sha, message, author, owner, None)
+                errs += check_added(git("diff", "--unified=0", f"{base}...{head}"))
+            for e in errs:
+                print(f"::error::{e}")
+            print(f"{kind}: " + (f"{len(errs)} problem(s)" if errs else "follows the release flow"))
+            return 1 if errs else 0
     m = BRANCH.match(branch)
     task = m[2] if m else None
     if not m:
