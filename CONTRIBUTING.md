@@ -79,6 +79,12 @@ rounds without converging, the author stops and asks the owner.
 
 Pull requests merge by rebase, with auto-merge on, and the branch is deleted after.
 
+## Web pages
+
+Titles, descriptions, link previews, manifests and search rules follow
+[`METADATA.md`](METADATA.md), in company products and personal apps alike. Run
+`scripts/metadata.py` on the pages a pull request changes.
+
 ## Review only where it matters
 
 Each repository has a `CODEOWNERS` file naming the owner on its sensitive paths. A pull
