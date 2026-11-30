@@ -5,6 +5,7 @@ The engineering standard shared by the repositories of `brunolemosdl` and `teneb
 | File | What |
 |---|---|
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | The standard: issues, branches, commits, pull requests, review, tags |
+| [`METADATA.md`](METADATA.md), [`scripts/metadata.py`](scripts/metadata.py) | Titles, descriptions, link previews, manifests and search rules of every web page, and their check |
 | [`pull_request_template.md`](pull_request_template.md), [`ISSUE_TEMPLATE/`](ISSUE_TEMPLATE) | Default templates for every repository without its own |
 | [`.github/workflows/policy.yml`](.github/workflows/policy.yml) | Reusable check of a pull request against the standard |
 | [`labels.json`](labels.json), [`repos.json`](repos.json) | Labels every repository gets, and the repositories in scope |

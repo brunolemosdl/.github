@@ -14,5 +14,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Test the policy check
-        run: python3 -m unittest -v tests/test_policy.py
+      - name: Test the policy and metadata checks
+        run: python3 -m unittest -v tests/test_policy.py tests/test_metadata.py
