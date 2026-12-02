@@ -167,7 +167,7 @@ def pull(root: str, host: str, remote: str, file: str) -> None:
         fail("give the file's absolute path on the server")
     age = ",".join(recipients(root, path))
     command = f"sudo -n sops encrypt {' '.join(DOTENV)} --age {age} {remote}"
-    run = subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], capture_output=True)
+    run = subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], stdin=subprocess.DEVNULL, capture_output=True)
     if run.returncode or b"sops_mac=" not in run.stdout:
         fail(f"{host}: {run.stderr.decode(errors='replace').strip()[-300:] or 'no encrypted output'}")
     full = os.path.join(root, path)
