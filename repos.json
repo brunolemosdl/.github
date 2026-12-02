@@ -23,7 +23,11 @@
       "profile": "standard",
       "checks": [
         "core",
-        "app"
+        "python",
+        "compute",
+        "app",
+        "whatsapp",
+        "docs"
       ],
       "owner_review": false
     },
