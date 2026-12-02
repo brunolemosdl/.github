@@ -93,22 +93,30 @@
     {
       "repo": "tenebris-forge/.github",
       "profile": "standard",
-      "checks": []
+      "checks": [
+        "checks"
+      ]
     },
     {
       "repo": "tenebris-forge/brand-kit",
       "profile": "standard",
-      "checks": []
+      "checks": [
+        "checks"
+      ]
     },
     {
       "repo": "tenebris-forge/infra",
       "profile": "standard",
-      "checks": []
+      "checks": [
+        "checks"
+      ]
     },
     {
       "repo": "tenebris-forge/site",
       "profile": "standard",
-      "checks": []
+      "checks": [
+        "checks"
+      ]
     },
     {
       "repo": "tenebris-forge/handbook",
