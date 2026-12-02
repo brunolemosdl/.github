@@ -28,7 +28,7 @@ POLICY_CHECK = "policy / check"
 ADMIN_ROLE = 5  # repository role "admin": may merge a pull request without the rules, never push
 
 SETTINGS = {"allow_squash_merge": False, "allow_merge_commit": False, "allow_rebase_merge": True,
-            "allow_auto_merge": True, "delete_branch_on_merge": True, "allow_update_branch": True}
+            "allow_auto_merge": False, "delete_branch_on_merge": True, "allow_update_branch": True}
 # Apps (handbook `quality/release.md`): work merges into `staging` by rebase, a release merges
 # `staging` into `main` with a merge commit titled by the pull request (`chore(release): vX.Y.Z`).
 APP_SETTINGS = SETTINGS | {"allow_merge_commit": True, "merge_commit_title": "PR_TITLE",
