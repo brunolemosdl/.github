@@ -47,7 +47,7 @@ def gh(method: str, path: str, body: dict | None = None, ok404: bool = False):
     return json.loads(r.stdout) if r.stdout.strip() else {}
 
 
-def ruleset(profile: str, checks: list[str], owner_review: bool = True) -> dict:
+def ruleset(profile: str, checks: list[str], owner_review: bool = False) -> dict:
     rules: list[dict] = [{"type": "deletion"}, {"type": "non_fast_forward"}]
     bypass: list[dict] = []
     if profile == "standard":
@@ -68,7 +68,9 @@ def ruleset(profile: str, checks: list[str], owner_review: bool = True) -> dict:
 
 
 def app_rulesets(checks: list[str], owner_review: bool) -> list[dict]:
-    """`main` takes only reviewed releases, `staging` takes work, and version tags never move."""
+    """`main` takes only releases, `staging` takes work, and version tags never move. No branch
+    requires an approval: only an autonomous agent's pull requests wait for the owner
+    (CONTRIBUTING.md, Review), and its runner opens them as drafts with `source:agent`."""
     status = ([{"type": "required_status_checks", "parameters": {
         "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
         "required_status_checks": [{"context": c} for c in checks]}}] if checks else [])
@@ -86,7 +88,7 @@ def app_rulesets(checks: list[str], owner_review: bool) -> list[dict]:
                 "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}, *rules, *status]}
 
     return [
-        branch("main", [pr(1, True, ["merge"])]),
+        branch("main", [pr(0, False, ["merge"])]),
         branch("staging", [pr(0, owner_review, ["rebase", "merge"])]),
         {"name": "versions", "target": "tag", "enforcement": "active", "bypass_actors": [],
          "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
@@ -117,7 +119,7 @@ def apply_app(entry: dict, labels: list[dict], do: bool) -> list[str]:
     has_caller = gh("GET", f"repos/{repo}/contents/{CALLER}?ref=staging", ok404=True) is not None
     checks = ([POLICY_CHECK] + entry.get("checks", [])) if has_caller else []
     current = {r["name"]: r for r in gh("GET", f"repos/{repo}/rulesets")}
-    for want in app_rulesets(checks, entry.get("owner_review", True)):
+    for want in app_rulesets(checks, entry.get("owner_review", False)):
         cur = current.get(want["name"])
         if cur is None:
             done.append(f"ruleset + {want['name']}")
@@ -157,7 +159,7 @@ def apply(entry: dict, labels: list[dict], do: bool) -> list[str]:
                     gh("PATCH", f"repos/{repo}/labels/{lb['name'].replace(':', '%3A')}", lb)
     has_caller = gh("GET", f"repos/{repo}/contents/{CALLER}", ok404=True) is not None
     checks = ([POLICY_CHECK] if has_caller else []) + entry.get("checks", [])
-    want = ruleset(profile, checks if has_caller else [], entry.get("owner_review", True))
+    want = ruleset(profile, checks if has_caller else [], entry.get("owner_review", False))
     current = next((r for r in gh("GET", f"repos/{repo}/rulesets") if r["name"] == RULESET), None)
     if current is None:
         done.append(f"ruleset + {RULESET} ({profile}, checks: {want_checks(want) or 'none yet'})")
