@@ -2,7 +2,9 @@
 
 How work is done in every repository of `brunolemosdl` and `tenebris-forge`. Agents
 (`forja-agent[bot]`) and people follow the same rules. The checks in
-[`policy.yml`](.github/workflows/policy.yml) enforce what can be enforced.
+[`policy.yml`](.github/workflows/policy.yml) enforce what can be enforced. What the work looks
+like (language, layout, README and docs, specs, tests, the agents' token budget) is in
+[`ENGINEERING.md`](ENGINEERING.md).
 
 ## Work starts from an issue
 
@@ -77,7 +79,8 @@ The title is the commit header. The body follows the template and starts with
 in a fresh context (correctness and security) and answers every finding; after three
 rounds without converging, the author stops and asks the owner.
 
-Pull requests merge by rebase, with auto-merge on, and the branch is deleted after.
+Pull requests merge by rebase, never by auto-merge, and the branch is deleted after.
+A new feature carries its spec (`docs/specs/`, [`ENGINEERING.md`](ENGINEERING.md), section 5).
 
 ## Web pages
 
@@ -89,9 +92,10 @@ Titles, descriptions, link previews, manifests and search rules follow
 
 Until each project's `v1.0.0` (owner, 2026-12-02), the owner reviews only the pull requests
 that an **autonomous agent** opens: an agent that runs on a timer or on an incident with no
-person in the session (Forja's night shift, the incident agent of `tenebris`). Neither runs
-today. When one does, its pull requests carry the label `source:agent` and wait for the
-owner's approval before they merge.
+person in the session (Forja's night shift on `core`; the incident agent of `tenebris`, which
+runs since 2026-12-02). Its pull requests carry the label `source:agent` and wait for the
+owner's approval before they merge; for a feature, the spec pull request is approved before
+any code ([`ENGINEERING.md`](ENGINEERING.md), section 7).
 
 Every other pull request, opened by a session working with the owner, is reviewed by that
 session and merged by it:
