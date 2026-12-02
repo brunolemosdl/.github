@@ -27,9 +27,10 @@ CALLER = ".github/workflows/standard.yml"
 POLICY_CHECK = "policy / check"
 ADMIN_ROLE = 5  # repository role "admin": may merge a pull request without the rules, never push
 
-SETTINGS = {"allow_squash_merge": False, "allow_merge_commit": False, "allow_rebase_merge": True,
+SETTINGS = {"allow_squash_merge": True, "allow_merge_commit": False, "allow_rebase_merge": False,
+            "squash_merge_commit_title": "PR_TITLE", "squash_merge_commit_message": "COMMIT_MESSAGES",
             "allow_auto_merge": False, "delete_branch_on_merge": True, "allow_update_branch": True}
-# Apps (handbook `quality/release.md`): work merges into `staging` by rebase, a release merges
+# Apps (handbook `quality/release.md`): work merges into `staging` by squash, a release merges
 # `staging` into `main` with a merge commit titled by the pull request (`chore(release): vX.Y.Z`).
 APP_SETTINGS = SETTINGS | {"allow_merge_commit": True, "merge_commit_title": "PR_TITLE",
                            "merge_commit_message": "BLANK", "default_branch": "staging"}
@@ -56,7 +57,7 @@ def ruleset(profile: str, checks: list[str], owner_review: bool = False) -> dict
             {"type": "pull_request", "parameters": {
                 "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": True,
                 "require_code_owner_review": owner_review, "require_last_push_approval": False,
-                "required_review_thread_resolution": True, "allowed_merge_methods": ["rebase"]}},
+                "required_review_thread_resolution": True, "allowed_merge_methods": ["squash"]}},
         ]
         if checks:
             rules.append({"type": "required_status_checks", "parameters": {
@@ -89,7 +90,7 @@ def app_rulesets(checks: list[str], owner_review: bool) -> list[dict]:
 
     return [
         branch("main", [pr(0, False, ["merge"])]),
-        branch("staging", [pr(0, owner_review, ["rebase", "merge"])]),
+        branch("staging", [pr(0, owner_review, ["squash", "merge"])]),
         {"name": "versions", "target": "tag", "enforcement": "active", "bypass_actors": [],
          "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
          "rules": [{"type": "deletion"}, {"type": "update"}]},
