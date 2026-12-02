@@ -1,34 +1,28 @@
 # Templates
 
-Copied into a repository when a spec or an ADR is written. Rules for when each is needed are in
-[`ENGINEERING.md`](../ENGINEERING.md) (sections 4 and 5).
+[`specs/`](specs) is the specification guide and templates every repository with features keeps
+under `docs/specs/`. When the rules for specs are needed is in
+[`ENGINEERING.md`](../ENGINEERING.md), section Specs.
 
-| Template | Copy to |
-|---|---|
-| [`spec/spec.md`](spec/spec.md) | `docs/specs/<NNN>-<slug>/spec.md` |
-| [`spec/plan.md`](spec/plan.md) | `docs/specs/<NNN>-<slug>/plan.md` |
-| [`spec/tasks.md`](spec/tasks.md) | `docs/specs/<NNN>-<slug>/tasks.md` |
-| [`adr.md`](adr.md) | `docs/adr/<NNNN>-<slug>.md` |
+| Path | What | Copy to |
+|---|---|---|
+| [`specs/README.md`](specs/README.md) | Index of the repository's specs: guide, domains, feature documents | `docs/specs/README.md`, with the repository's domains |
+| [`specs/TEMPLATE.md`](specs/TEMPLATE.md) | Pointer to the core templates and profiles | `docs/specs/TEMPLATE.md` |
+| [`specs/standard/`](specs/standard) | Writing guide, review checklist, references | `docs/specs/standard/` |
+| [`specs/_templates/`](specs/_templates) | Core `README.md`, `spec.md`, `plan.md`, `tasks.md`, `verification.md`; profiles (database, backend, frontend, integration, full stack, data migration, infrastructure, bug fix); `adr.md` | `docs/specs/_templates/` |
 
-Replace every `[placeholder]`, delete the comments and the sections that do not apply.
+Adopt them in a repository from its root:
 
-## Source
+```bash
+mkdir -p docs/specs
+cp -r <path-to-.github>/templates/specs/. docs/specs/
+```
 
-Adapted from GitHub Spec Kit, release `v1.4.6` (tag commit `644715075d99`, 2026-12-01):
-`templates/spec-template.md`, `plan-template.md`, `tasks-template.md` and
-`constitution-template.md` of `github/spec-kit`.
+Then replace the example row of the domain table in `docs/specs/README.md` with the
+repository's domains. A feature starts by copying `_templates/core/` into
+`docs/specs/<domain>/<feature>/` and adding the companions of its profiles
+([`_templates/README.md`](specs/_templates/README.md)). An ADR copies `_templates/adr.md` to
+`docs/adr/<NNNN>-<slug>.md`.
 
-| Spec Kit | Here |
-|---|---|
-| `/speckit-constitution`, `memory/constitution.md` | `ENGINEERING.md`, the Tenebris Forge handbook and the repository's `CLAUDE.md`; not written per repository |
-| `/speckit-specify`, `/speckit-clarify` | `spec.md`, with `[NEEDS CLARIFICATION: ...]` answered before the plan |
-| `/speckit-plan` | `plan.md`; research, data model and contracts are sections of it, not separate files |
-| `/speckit-tasks` | `tasks.md` |
-| `/speckit-analyze` | The review of the spec pull request |
-| `/speckit-implement` | The implementation pull request |
-| `specs/###-feature-name/` | `docs/specs/<NNN>-<slug>/`, `<NNN>` being the issue number |
-
-Trimmed: the "Constitution Check" became "Standard check"; optional test tasks and "write the
-tests first, make them fail" were replaced by the test policy (tests of business rules, named
-after the rule); the option trees of source layouts, the separate `research.md`,
-`data-model.md`, `quickstart.md` and `contracts/` files, and the checklist template were dropped.
+The templates are ordinary Markdown based on the structure of GitHub Spec Kit
+([`standard/references.md`](specs/standard/references.md)); they install no tool.

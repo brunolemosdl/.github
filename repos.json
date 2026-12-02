@@ -92,6 +92,21 @@
       "repo": "tenebris-forge/brand-kit",
       "profile": "standard",
       "checks": []
+    },
+    {
+      "repo": "tenebris-forge/infra",
+      "profile": "standard",
+      "checks": []
+    },
+    {
+      "repo": "tenebris-forge/site",
+      "profile": "standard",
+      "checks": []
+    },
+    {
+      "repo": "tenebris-forge/handbook",
+      "profile": "standard",
+      "checks": []
     }
   ]
 }
