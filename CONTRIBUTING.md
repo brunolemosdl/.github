@@ -85,15 +85,39 @@ Titles, descriptions, link previews, manifests and search rules follow
 [`METADATA.md`](METADATA.md), in company products and personal apps alike. Run
 `scripts/metadata.py` on the pages a pull request changes.
 
-## Review only where it matters
+## Review
 
-Each repository has a `CODEOWNERS` file naming the owner on its sensitive paths. A pull
-request that touches none of them merges by itself when the checks pass; one that touches
-any waits for the owner. A new push dismisses an earlier approval, and open threads block
-the merge. Always owned: `.github/`, `CODEOWNERS`, `CLAUDE.md`, `REVIEW.md`, dependency
-manifests and lock files, deploy and infrastructure files.
+Until each project's `v1.0.0` (owner, 2026-12-02), the owner reviews only the pull requests
+that an **autonomous agent** opens: an agent that runs on a timer or on an incident with no
+person in the session (Forja's night shift, the incident agent of `tenebris`). Neither runs
+today. When one does, its pull requests carry the label `source:agent` and wait for the
+owner's approval before they merge.
 
+Every other pull request, opened by a session working with the owner, is reviewed by that
+session and merged by it:
+
+1. Review the diff as a senior engineer would (the handbook's `quality-review` skill), and
+   add `security-audit` for anything touching login, money, admin, personal data, webhooks,
+   secrets, infrastructure or dependencies. Fix what it finds before merging.
+2. Merge when every required check passes, at the exact commit
+   (`gh pr merge --match-head-commit <sha>`), with the repository's method. Never auto-merge,
+   bypass a protection or force-push.
+3. Check the deploy, then tell the owner what went in.
+
+What still waits for the owner is a decision, not a review: deleting data, spending money,
+messages to other people, changing what an ADR says, and releasing an app to production
+(when to launch).
+
+`CODEOWNERS` names the owner on the sensitive paths, so GitHub shows who owns them; no
+ruleset requires an approval. Always owned: `.github/`, `CODEOWNERS`, `CLAUDE.md`,
+`REVIEW.md`, dependency manifests and lock files, deploy and infrastructure files.
 `REVIEW.md` in each repository says, in a few lines, what failure looks like there.
+
+## Secrets
+
+Every server keeps its secrets one way, in [`SECRETS.md`](SECRETS.md): SOPS files in the
+repository that deploys them, set with `secret` at a hidden prompt, decrypted only by the
+deploy. Never a secret in a commit, a log, an issue, a pull request or a chat.
 
 ## Tags
 
@@ -109,8 +133,8 @@ products) follow the release flow of the Tenebris Forge handbook (`quality/relea
   `staging` deploys to the staging environment by itself.
 - A release is prepared by `scripts/release.sh` of the app: the pull request
   `chore(release): vX.Y.Z` into `staging` (version and `CHANGELOG.md`), then the promotion
-  pull request `chore(release): vX.Y.Z` from `staging` into `main` (merge commit, the owner's
-  approval).
+  pull request `chore(release): vX.Y.Z` from `staging` into `main` (merge commit), opened when
+  the owner asks for a release.
 - Merging into `main` tags `vX.Y.Z` and publishes the GitHub Release; production deploys the
   tag. Versions start at `v0.1.0`; `v1.0.0` is the launch, declared by the owner.
 - `main` takes pull requests only from `staging`, or from a `fix/` branch for a hotfix, which
