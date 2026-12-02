@@ -93,7 +93,7 @@ The layout was chosen after a short research, with its sources, in
 
 | Kind | Where | Standard |
 |---|---|---|
-| State | `docs/state.md`, one short page: what works, what is in progress, known limits, links to the issues and the project board | None; no history in it |
+| State | `docs/state.md`, one short page: what works, what is in progress, known limits, links to the issues and the project board; no history (Git and the changelog keep it) | This file |
 | Guides | `docs/<topic>.md`, one kind per page: how-to, reference or explanation | [Diátaxis](https://diataxis.fr/) |
 | Decisions | `docs/adr/<NNNN>-<slug>.md`, never rewritten, only superseded | [MADR](https://adr.github.io/madr/), template `templates/specs/_templates/adr.md` |
 | Features | `docs/specs/<domain>/<feature>/` (section 7) | GitHub Spec Kit, Bruno's templates |
