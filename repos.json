@@ -12,6 +12,13 @@
       "checks": []
     },
     {
+      "repo": "brunolemosdl/claude-config",
+      "profile": "standard",
+      "checks": [
+        "checks"
+      ]
+    },
+    {
       "repo": "brunolemosdl/forja",
       "profile": "standard",
       "checks": [
