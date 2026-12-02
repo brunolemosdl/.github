@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""secret: the one way to keep the secrets of a server (SECRETS.md).
+
+Secrets live in SOPS files (dotenv, encrypted with age) under a `secrets/` folder of the
+repository that deploys them, and only the deploy decrypts them on the server. A value is typed at
+a hidden prompt and goes straight into the encrypted file: it is never printed, never an argument,
+never in the shell history and never written in clear on this computer.
+
+    secret set <file> <NAME>              type a value (a hidden prompt)
+    secret set <file> <NAME_B64> --multiline   paste several lines (a .pem); stored as base64
+    secret unset <file> <NAME>            remove one value
+    secret list <file> ...                names only, and whether each is set
+    secret check                          every secrets/*.env of the repository decrypts
+    secret pull <host> <path> <file>      encrypt on the server a file it generates; only the
+                                          ciphertext comes back
+
+Run it inside the repository. It needs `sops` and, to read, the age key in
+~/.config/sops/age/keys.txt. Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import json
+import os
+import re
+import subprocess
+import sys
+import termios
+
+NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+SECRET_PATH = re.compile(r"(^|/)secrets/[^/]+\.env$")
+DOTENV = ["--input-type", "dotenv", "--output-type", "dotenv"]
+RECIPIENT = re.compile(r"^sops_age__list_\d+__map_recipient=(age1[0-9a-z]+)$", re.M)
+
+
+def fail(message: str) -> None:
+    print(f"secret: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def repository() -> str:
+    found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if found.returncode:
+        fail("run it inside a repository")
+    return found.stdout.strip()
+
+
+def target(root: str, file: str) -> str:
+    """The file's path relative to the repository, checked against the secrets rule."""
+    path = os.path.relpath(os.path.abspath(file), root)
+    if path.startswith("..") or not SECRET_PATH.search(path):
+        fail(f"{file}: a secret file is a .env inside a secrets/ folder of this repository")
+    if not os.path.exists(os.path.join(root, ".sops.yaml")):
+        fail("this repository has no .sops.yaml (SECRETS.md, 'A new repository')")
+    return path
+
+
+def sops(root: str, *args: str, data: bytes | None = None) -> bytes:
+    run = subprocess.run(["sops", *args], cwd=root, input=data, capture_output=True)
+    if run.returncode:
+        # sops never puts a value in its errors; keep only the last lines
+        fail("sops: " + run.stderr.decode(errors="replace").strip().splitlines()[-1][:300])
+    return run.stdout
+
+
+def names(dotenv: str) -> dict[str, bool]:
+    """Each name of a decrypted dotenv and whether it has a value; the values are dropped."""
+    found = {}
+    for line in dotenv.splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            found[key.strip()] = bool(value.strip())
+    return found
+
+
+def hidden(prompt: str, multiline: bool) -> str:
+    if not multiline:
+        return getpass.getpass(f"{prompt} (hidden): ").strip()
+    print(f"{prompt}: paste it, then Ctrl-D on an empty line (hidden)", file=sys.stderr)
+    tty = sys.stdin.isatty()
+    if tty:
+        old = termios.tcgetattr(sys.stdin)
+        quiet = termios.tcgetattr(sys.stdin)
+        quiet[3] &= ~termios.ECHO
+        termios.tcsetattr(sys.stdin, termios.TCSADRAIN, quiet)
+    try:
+        text = sys.stdin.read()
+    finally:
+        if tty:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old)
+    return text.strip("\n")
+
+
+def recipients(root: str, path: str) -> list[str]:
+    """The age recipients .sops.yaml gives this path, found by encrypting a placeholder."""
+    out = sops(root, "encrypt", *DOTENV, "--filename-override", path, "/dev/stdin", data=b"PLACEHOLDER=x\n")
+    found = RECIPIENT.findall(out.decode())
+    if not found:
+        fail(f".sops.yaml gives {path} no age recipient")
+    return found
+
+
+def set_value(root: str, file: str, name: str, multiline: bool) -> None:
+    path = target(root, file)
+    if not NAME.match(name):
+        fail("the name is UPPER_SNAKE_CASE")
+    if multiline and not name.endswith("_B64"):
+        fail("a value of several lines is stored as base64: end its name with _B64")
+    value = hidden(name, multiline)
+    if not value:
+        fail("nothing typed; nothing changed")
+    if multiline:
+        value = base64.b64encode(value.encode() + b"\n").decode()
+    full = os.path.join(root, path)
+    if not os.path.exists(full):
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        # a new file starts with this one name, empty, so the value never sits in clear on disk
+        created = sops(root, "encrypt", *DOTENV, "--filename-override", path, "/dev/stdin", data=f"{name}=\n".encode())
+        with open(full, "wb") as out:
+            out.write(created)
+    sops(root, *DOTENV, "set", "--value-stdin", path, f'["{name}"]', data=json.dumps(value).encode())
+    print(f"{name} stored in {path} (encrypted)")
+
+
+def unset_value(root: str, file: str, name: str) -> None:
+    path = target(root, file)
+    sops(root, *DOTENV, "unset", path, f'["{name}"]')
+    print(f"{name} removed from {path}")
+
+
+def list_names(root: str, files: list[str]) -> None:
+    for file in files:
+        path = target(root, file)
+        found = names(sops(root, "decrypt", *DOTENV, path).decode())
+        print(path)
+        for key, has in sorted(found.items()):
+            print(f"  {key:<40} {'set' if has else 'EMPTY'}")
+
+
+def check(root: str) -> None:
+    tracked = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
+    files = [f for f in tracked if SECRET_PATH.search(f)]
+    if not files:
+        print("no secret files in this repository")
+        return
+    bad = 0
+    for path in files:
+        run = subprocess.run(["sops", "decrypt", *DOTENV, path], cwd=root, capture_output=True)
+        with open(os.path.join(root, path)) as f:
+            keys = RECIPIENT.findall(f.read())
+        if run.returncode:
+            bad += 1
+            print(f"FAIL {path}: does not decrypt here")
+            continue
+        print(f"ok   {path}: {len(names(run.stdout.decode()))} names, {len(keys)} recipients")
+    if bad:
+        sys.exit(1)
+
+
+def pull(root: str, host: str, remote: str, file: str) -> None:
+    """Encrypts on the host a dotenv file it generated, with this path's recipients."""
+    path = target(root, file)
+    if not re.fullmatch(r"/[A-Za-z0-9._/@+-]+", remote):
+        fail("give the file's absolute path on the server")
+    age = ",".join(recipients(root, path))
+    command = f"sudo -n sops encrypt {' '.join(DOTENV)} --age {age} {remote}"
+    run = subprocess.run(["ssh", "-o", "BatchMode=yes", host, command], capture_output=True)
+    if run.returncode or b"sops_mac=" not in run.stdout:
+        fail(f"{host}: {run.stderr.decode(errors='replace').strip()[-300:] or 'no encrypted output'}")
+    full = os.path.join(root, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "wb") as out:
+        out.write(run.stdout)
+    print(f"{host}:{remote} -> {path} (encrypted on the server, {len(age.split(','))} recipients)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    one = commands.add_parser("set", help="type a value")
+    one.add_argument("file")
+    one.add_argument("name")
+    one.add_argument("--multiline", action="store_true", help="paste several lines; stored as base64")
+    drop = commands.add_parser("unset", help="remove a value")
+    drop.add_argument("file")
+    drop.add_argument("name")
+    show = commands.add_parser("list", help="names only")
+    show.add_argument("files", nargs="+")
+    commands.add_parser("check", help="every secret file decrypts")
+    fetch = commands.add_parser("pull", help="encrypt on the server a file it generates")
+    fetch.add_argument("host")
+    fetch.add_argument("remote")
+    fetch.add_argument("file")
+    args = parser.parse_args()
+    root = repository()
+    if args.command == "set":
+        set_value(root, args.file, args.name, args.multiline)
+    elif args.command == "unset":
+        unset_value(root, args.file, args.name)
+    elif args.command == "list":
+        list_names(root, args.files)
+    elif args.command == "check":
+        check(root)
+    else:
+        pull(root, args.host, args.remote, args.file)
+
+
+if __name__ == "__main__":
+    main()
