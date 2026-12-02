@@ -79,7 +79,7 @@ The title is the commit header. The body follows the template and starts with
 in a fresh context (correctness and security) and answers every finding; after three
 rounds without converging, the author stops and asks the owner.
 
-Pull requests merge by rebase, never by auto-merge, and the branch is deleted after.
+Pull requests merge by squash (one commit per pull request, its header in the standard format), never by auto-merge, and the branch is deleted after.
 A new feature carries its spec (`docs/specs/`, [`ENGINEERING.md`](ENGINEERING.md), section 7),
 and every change people notice adds its line to `CHANGELOG.md` (section 5).
 
@@ -134,7 +134,7 @@ A repository starts tagging only when its owner declares the first version done
 Repositories with the `app` profile in [`repos.json`](repos.json) (the Tenebris Forge
 products) follow the release flow of the Tenebris Forge handbook (`quality/release.md`):
 
-- Work branches start from `staging` and their pull requests target `staging` (rebase);
+- Work branches start from `staging` and their pull requests target `staging` (squash);
   `staging` deploys to the staging environment by itself.
 - A release is prepared by `scripts/release.sh` of the app: the pull request
   `chore(release): vX.Y.Z` into `staging` (version and `CHANGELOG.md`), then the promotion
