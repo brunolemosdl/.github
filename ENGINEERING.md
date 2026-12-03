@@ -81,10 +81,16 @@ sentence; run; test (the command CI runs); deploy (or a link to `docs/operations
 marketing, no trace of AI tooling.
 
 **CHANGELOG.md** in every repository, in [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)
-format: newest first, an `Unreleased` section on top, sections Added, Changed, Deprecated,
-Removed, Fixed, Security, ISO dates. The pull request that makes a change people notice adds
-its line, with the issue linked; `docs`, `test`, `ci` and `chore` changes do not need one. A
-release moves `Unreleased` under its version (handbook `quality/release.md` for the apps).
+format: newest first, sections Added, Changed, Deprecated, Removed, Fixed, Security, ISO dates.
+**No pull request edits it**: parallel pull requests all conflicted on it. Pull requests merge by
+squash, so their titles are the history, and the release pull request, the file's only writer,
+adds the version's section with [`scripts/changelog.py`](scripts/changelog.py) (`feat` Added,
+`fix` Fixed, `perf` and `!` Changed, `revert` Removed, the `security` scope Security; `docs`,
+`test`, `ci`, `chore`, `style` and `build` left out), edited by hand where a title reads badly
+(handbook `quality/release.md` for the apps). A title is therefore written as the changelog line
+people will read. Before a repository's first release, what changed lately is
+`scripts/changelog.py --since <tag, commit or date>`; the file keeps its older entries under a
+line that says from when it is generated.
 
 ## 6. Docs
 
@@ -93,7 +99,7 @@ The layout was chosen after a short research, with its sources, in
 
 | Kind | Where | Standard |
 |---|---|---|
-| State | `docs/state.md`, one short page: what works, what is in progress, known limits, links to the issues and the project board; no history (Git and the changelog keep it) | This file |
+| State | `docs/state.md`, the entry point: what works and the known limits, current only, no history (Git keeps it). Once it outgrows one screen it becomes an index of `docs/state/<area>.md`, one file per area with one fact per line, so parallel pull requests touch different files. What is in progress and what waits on the owner is never written there: it is read from the issues (`status:in-progress`, `status:needs-owner`) | This file |
 | Guides | `docs/<topic>.md`, one kind per page: how-to, reference or explanation | [Diátaxis](https://diataxis.fr/) |
 | Decisions | `docs/adr/<NNNN>-<slug>.md`, never rewritten, only superseded | [MADR](https://adr.github.io/madr/), template `templates/specs/_templates/adr.md` |
 | Features | `docs/specs/<domain>/<feature>/` (section 7) | GitHub Spec Kit, Bruno's templates |
@@ -145,8 +151,16 @@ Tests protect behaviour and are kept current as the software evolves.
   snapshot tests.
 - **Visual review is Bruno's.** Screenshot tools (Arcaforge's `ui-check`) run only at the moments
   a repository's `CLAUDE.md` documents, outside CI and outside the test count.
-- **Every suite runs in CI** on every pull request, with the tools of section 4 and the build. A
-  test that fails sometimes is fixed or deleted the same day, never retried until green.
+- **Before the pull request, only what the change reaches**, in about two minutes: lint and
+  format of the changed files, and the tests of the changed modules (the test file named after
+  each one and those that import it). Never the whole suite locally: CI runs it.
+- **In CI, the suites the change reaches**, chosen by path, with the tools of section 4 and the
+  build; every suite runs after each merge on the base branch, where two pull requests that break
+  each other are caught. Target: a pull request's checks finish in 5 minutes at the median and 7
+  at most; a suite that grows past that is made faster (a migrated template database cloned per
+  test instead of migrations per test, dependency and image caches, parallel workers), not
+  skipped. A test that fails sometimes is fixed or deleted the same day, never retried until
+  green.
 - Existing tests are rewritten to these rules during each repository's migration.
 
 ## 9. Review flow
