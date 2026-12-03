@@ -75,6 +75,23 @@ def check_message(sha: str, message: str, author: str, owner: str, task: str | N
     return errs
 
 
+def check_commit(sha: str, message: str, author: str, owner: str) -> list[str]:
+    """What a commit of a work branch must respect: the owner as author and no tool trailer.
+
+    Its header is free: work merges by squash, so only the pull request title (checked
+    separately) and the body the merging session writes reach the base branch. A merge
+    commit from the base is fine. Both problems found here are fixed in place, with an
+    amend and `git push --force-with-lease` on the author's own branch."""
+    where = f"commit {sha[:7]}"
+    errs = [] if not owner or author == owner else [f"{where}: author is '{author}', expected '{owner}'"]
+    for ln in message.rstrip("\n").split("\n")[1:]:
+        if TRAILER.match(ln.strip()):
+            errs.append(f"{where}: trailer '{ln.strip()}' is not allowed")
+        elif TOOLING.search(ln):
+            errs.append(f"{where}: no trace of AI tooling ('{ln.strip()[:40]}')")
+    return errs
+
+
 def check_added(diff: str) -> list[str]:
     errs, path = [], None
     for ln in diff.splitlines():
@@ -140,6 +157,11 @@ def main() -> int:
                 print(f"::error::{e}")
             print(f"{kind}: " + (f"{len(errs)} problem(s)" if errs else "follows the release flow"))
             return 1 if errs else 0
+    # The branch may hold merges of a newer base ("Update branch"): measure against the base
+    # branch as fetched, so the base's own commits and lines are not taken for the branch's.
+    ref = f"origin/{pr['base']['ref']}"
+    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], capture_output=True).returncode == 0:
+        base = ref
     m = BRANCH.match(branch)
     task = m[2] if m else None
     if not m:
@@ -150,10 +172,10 @@ def main() -> int:
         errs.append("body: start with `Closes #<issue>`")
     elif task and task not in closes:
         errs.append(f"body: closes #{', #'.join(closes)} but the branch is task-{task}")
-    log = git("log", "--format=%H%x1f%an%x1f%B%x1e", f"{base}..{head}")
+    log = git("log", "--format=%H%x1f%an%x1f%B%x1e", head, f"^{base}")
     for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
         sha, author, message = rec.split("\x1f", 2)
-        errs += check_message(sha, message, author, owner, task)
+        errs += check_commit(sha, message, author, owner)
     errs += check_added(git("diff", "--unified=0", f"{base}...{head}"))
     for e in errs:
         print(f"::error::{e}")
