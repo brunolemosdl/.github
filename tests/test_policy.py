@@ -31,6 +31,14 @@ class Policy(unittest.TestCase):
         self.assertTrue(policy.check_message("a", "feat(auth): [TASK-1] add\n\n- Generated with Claude Code", OWNER, OWNER, "1"))
         self.assertEqual(policy.check_message("a", "feat(ci): [TASK-1] add\n\n- Run Claude Code in a container", OWNER, OWNER, "1"), [])
 
+    def test_work_commit_header_is_free_but_author_and_trailers_are_checked(self):
+        commit = policy.check_commit
+        self.assertEqual(commit("a", "Merge branch 'main' into feat/task-1/a/b", OWNER, OWNER), [])
+        self.assertEqual(commit("a", "wip: address the review " + "x" * 120, OWNER, OWNER), [])
+        self.assertTrue(commit("a", "fix tests", "someone else", OWNER))
+        self.assertTrue(commit("a", "fix tests\n\nCo-Authored-By: Someone <x@y>", OWNER, OWNER))
+        self.assertTrue(commit("a", "fix tests\n\n- Generated with Claude Code", OWNER, OWNER))
+
     def test_added_lines(self):
         diff = "+++ b/README.md\n+a line — with a dash\n+++ b/app.py\n+key = 'ghp_" + "a" * 36 + "'\n+++ b/ok.md\n+fine, a comma"
         errs = policy.check_added(diff)

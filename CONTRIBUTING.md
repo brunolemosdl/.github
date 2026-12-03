@@ -52,6 +52,11 @@ feat(auth): [TASK-123] add password reset functionality
 - Add unit tests for password reset flow.
 ```
 
+This format is checked on the pull request title, which becomes the commit on the base branch
+(pull requests merge by squash). The commits of a work branch are scratch history: their
+headers are free, merges of the base branch are fine; only their author and the absence of a
+tool trailer are checked.
+
 - Conventional Commits with the scope required and the task id whenever there is an issue.
 - The short description is English, imperative, lowercase, without a final period.
 - A simple change is that one line. A complex one adds a blank line and one `- ` line per
@@ -75,13 +80,50 @@ feat(auth): [TASK-123] add password reset functionality
 ## Pull requests
 
 The title is the commit header. The body follows the template and starts with
-`Closes #<issue>`. Before opening it, the author runs the checks and a review of the diff
-in a fresh context (correctness and security) and answers every finding; after three
-rounds without converging, the author stops and asks the owner.
+`Closes #<issue>`. Before opening it, the author runs the fast local checks
+([`ENGINEERING.md`](ENGINEERING.md), section 8) and a review of the diff in a fresh context
+(correctness and security) and answers every finding; after three rounds without converging,
+the author stops and asks the owner. A new feature carries its spec (`docs/specs/`,
+[`ENGINEERING.md`](ENGINEERING.md), section 7). A pull request does not edit `CHANGELOG.md`: the
+release writes it from the merged titles (section 5).
 
-Pull requests merge by squash (one commit per pull request, its header in the standard format), never by auto-merge, and the branch is deleted after.
-A new feature carries its spec (`docs/specs/`, [`ENGINEERING.md`](ENGINEERING.md), section 7),
-and every change people notice adds its line to `CHANGELOG.md` (section 5).
+**One task, one branch, one pull request.** A pull request is fixed in place, never closed and
+opened again:
+
+| Problem | Fix, on the same pull request |
+|---|---|
+| Title or body wrong | `gh pr edit`; only the policy check runs again |
+| A check fails | New commits on the branch, then one watch |
+| The base moved or conflicts | `gh pr update-branch <n>`, or merge the base locally, resolve and push |
+| A commit's author or a tool trailer rejected | Amend, then `git push --force-with-lease --force-if-includes` |
+
+Force-push is allowed only with a lease and only on the author's own unmerged branch; never on
+the default branch, `staging`, a release branch, or a branch someone else pushed to. A pull
+request is closed only when its task is dropped, with a one-line reason.
+
+**Waiting for checks.** One command per push, in the background, printing only the result:
+
+```bash
+timeout 900 gh pr checks <n> --watch --fail-fast --interval 60 >/dev/null 2>&1; echo "exit=$?"; gh pr checks <n>
+```
+
+Exit 0: merge. Exit 1: read only the failure (`gh run view <run> --log-failed | tail -60`), fix,
+push, one new watch. Exit 8 or 124 (pending): one more watch, then stop and tell the owner. No
+`until`, `while` or `sleep` loops, no second watch on the same pull request, and every background
+command stopped before the session ends.
+
+**Merging.** Pull requests merge by squash, never by auto-merge, and the branch is deleted after.
+The merging session writes the commit: the title as subject and one `- ` line per change as body:
+
+```bash
+gh pr merge <n> --squash --match-head-commit <sha> --subject "<title> (#<n>)" --body-file <lines>
+```
+
+There is no merge queue (not offered on these plans) and branches need not be up to date to merge,
+so the order is **first green, first merged**: merge as soon as the watch ends green; on a
+conflict, update the branch, push, one watch, merge. Do not merge while the base branch's own CI
+is red, except the fix or the revert of what broke it; after it, update and merge. A pull request
+open for more than a day is updated from its base before merging.
 
 ## Web pages
 
@@ -105,8 +147,8 @@ session and merged by it:
    add `security-audit` for anything touching login, money, admin, personal data, webhooks,
    secrets, infrastructure or dependencies. Fix what it finds before merging.
 2. Merge when every required check passes, at the exact commit
-   (`gh pr merge --match-head-commit <sha>`), with the repository's method. Never auto-merge,
-   bypass a protection or force-push.
+   (`gh pr merge --match-head-commit <sha>`), as *Pull requests* says. Never auto-merge or
+   bypass a protection; force-push only as *Pull requests* allows.
 3. Check the deploy, then tell the owner what went in.
 
 What still waits for the owner is a decision, not a review: deleting data, spending money,
