@@ -73,5 +73,20 @@
     "name": "dependencies",
     "color": "0366d6",
     "description": "Dependency update (Renovate)"
+  },
+  {
+    "name": "ready",
+    "color": "0e8a16",
+    "description": "Reviewed by its session: the merge workflow merges it when every check is green"
+  },
+  {
+    "name": "needs-fix",
+    "color": "d93f0b",
+    "description": "A check failed or the branch conflicts: fix it and label ready again"
+  },
+  {
+    "name": "revert",
+    "color": "b60205",
+    "description": "Reverts what broke main: merges even while main is red"
   }
 ]

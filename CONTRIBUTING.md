@@ -93,7 +93,7 @@ opened again:
 | Problem | Fix, on the same pull request |
 |---|---|
 | Title or body wrong | `gh pr edit`; only the policy check runs again |
-| A check fails | New commits on the branch, then one watch |
+| A check fails (`needs-fix`) | New commits on the branch, then label `ready` again |
 | The base moved or conflicts | `gh pr update-branch <n>`, or merge the base locally, resolve and push |
 | A commit's author or a tool trailer rejected | Amend, then `git push --force-with-lease --force-if-includes` |
 
@@ -101,32 +101,33 @@ Force-push is allowed only with a lease and only on the author's own unmerged br
 the default branch, `staging`, a release branch, or a branch someone else pushed to. A pull
 request is closed only when its task is dropped, with a one-line reason.
 
-**Waiting for checks.** One command per push, in the background, printing only the result:
+**Merging.** Merges happen only through the repository's merge workflow, at the commit CI tested;
+GitHub's native auto-merge stays off. After the push, the session reviews its pull request, labels
+it `ready` and ends its turn: it does not wait for CI. The workflow (Forja's
+`.github/workflows/merge.yml` and `scripts/merge.py`, the model for every repository) merges by
+squash, with the title and the number as subject and the hyphen lines of *What* as body, when every
+check on the head commit is green and the pull request carries `ready`, or, for `source:agent`,
+the owner's approving review of that commit. It never merges a draft, and never while the base
+branch's own CI is red, except a pull request labelled `revert`. A failed check or a conflict
+turns `ready` into `needs-fix`: whoever next works on that branch fixes it and labels `ready`
+again.
+
+There is no merge queue (not offered on these plans) and branches need not be up to date to
+merge, so the order is **first green, first merged**. The base branch runs every suite after each
+merge, a newer merge cancelling the older run so a burst is tested once; green moves the tag
+`last-known-green`, which is what deploys, and red opens a `type:fix` issue naming the commit to
+revert.
+
+A repository without the merge workflow yet: the session waits with one background command per
+push and merges by hand at the tested commit:
 
 ```bash
 sleep 30; timeout 900 gh pr checks <n> --watch --fail-fast --interval 60 >/dev/null 2>&1; echo "exit=$?"; gh pr checks <n>
-```
-
-The first `sleep` lets GitHub register the checks of the push: a watch started before that ends
-at once with exit 1 and "no checks reported".
-
-Exit 0: merge. Exit 1: read only the failure (`gh run view <run> --log-failed | tail -60`), fix,
-push, one new watch. Exit 8 or 124 (pending): one more watch, then stop and tell the owner. No
-`until`, `while` or `sleep` loops, no second watch on the same pull request, and every background
-command stopped before the session ends.
-
-**Merging.** Pull requests merge by squash, never by auto-merge, and the branch is deleted after.
-The merging session writes the commit: the title as subject and one `- ` line per change as body:
-
-```bash
 gh pr merge <n> --squash --match-head-commit <sha> --subject "<title> (#<n>)" --body-file <lines>
 ```
 
-There is no merge queue (not offered on these plans) and branches need not be up to date to merge,
-so the order is **first green, first merged**: merge as soon as the watch ends green; on a
-conflict, update the branch, push, one watch, merge. Do not merge while the base branch's own CI
-is red, except the fix or the revert of what broke it; after it, update and merge. A pull request
-open for more than a day is updated from its base before merging.
+No `until`, `while` or `sleep` polling loops, no second watch on the same pull request, and every
+background command stopped before the session ends.
 
 ## Web pages
 
@@ -144,15 +145,15 @@ owner's approval before they merge; for a feature, the spec pull request is appr
 any code ([`ENGINEERING.md`](ENGINEERING.md), section 9).
 
 Every other pull request, opened by a session working with the owner, is reviewed by that
-session and merged by it:
+session and merged by the merge workflow:
 
 1. Review the diff as a senior engineer would (the handbook's `quality-review` skill), and
    add `security-audit` for anything touching login, money, admin, personal data, webhooks,
    secrets, infrastructure or dependencies. Fix what it finds before merging.
-2. Merge when every required check passes, at the exact commit
-   (`gh pr merge --match-head-commit <sha>`), as *Pull requests* says. Never auto-merge or
-   bypass a protection; force-push only as *Pull requests* allows.
-3. Check the deploy, then tell the owner what went in.
+2. Label it `ready`: the merge workflow merges it when every check passes, at the tested
+   commit (*Pull requests*). Never bypass a protection; force-push only as *Pull requests*
+   allows.
+3. After the merge, the next session checks the deploy and tells the owner what went in.
 
 What still waits for the owner is a decision, not a review: deleting data, spending money,
 messages to other people, changing what an ADR says, and releasing an app to production
