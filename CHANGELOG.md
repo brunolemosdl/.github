@@ -17,6 +17,8 @@ yet; changes stay under `Unreleased` until it is.
   ([#15](https://github.com/brunolemosdl/.github/issues/15)).
 - `tenebris-forge/infra`, `tenebris-forge/site` and `tenebris-forge/handbook` in `repos.json`
   ([#15](https://github.com/brunolemosdl/.github/issues/15)).
+- `policy.yml` takes an input `runner` (default `ubuntu-latest`), so a repository with its own
+  runner runs `policy / check` there ([#27](https://github.com/brunolemosdl/.github/issues/27)).
 
 ### Changed
 
