@@ -104,8 +104,11 @@ request is closed only when its task is dropped, with a one-line reason.
 **Waiting for checks.** One command per push, in the background, printing only the result:
 
 ```bash
-timeout 900 gh pr checks <n> --watch --fail-fast --interval 60 >/dev/null 2>&1; echo "exit=$?"; gh pr checks <n>
+sleep 30; timeout 900 gh pr checks <n> --watch --fail-fast --interval 60 >/dev/null 2>&1; echo "exit=$?"; gh pr checks <n>
 ```
+
+The first `sleep` lets GitHub register the checks of the push: a watch started before that ends
+at once with exit 1 and "no checks reported".
 
 Exit 0: merge. Exit 1: read only the failure (`gh run view <run> --log-failed | tail -60`), fix,
 push, one new watch. Exit 8 or 124 (pending): one more watch, then stop and tell the owner. No
