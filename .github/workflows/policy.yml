@@ -8,6 +8,7 @@
 #     policy:
 #       uses: brunolemosdl/.github/.github/workflows/policy.yml@main
 #
+# A repository with its own runner passes its label: `with: {runner: forja-core}`.
 # The required status check is then "policy / check". No secrets are used.
 name: policy
 
@@ -22,13 +23,17 @@ on:
         description: An app with the staging branch and releases (handbook quality/release.md)
         type: boolean
         default: false
+      runner:
+        description: Label of the runner that runs the check (a self-hosted one of the caller)
+        type: string
+        default: ubuntu-latest
 
 permissions:
   contents: read
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     steps:
       - name: Check out the pull request
