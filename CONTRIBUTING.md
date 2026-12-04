@@ -119,7 +119,9 @@ merge, a newer merge cancelling the older run so a burst is tested once; green m
 `last-known-green`, which is what deploys, and red opens a `type:fix` issue naming the commit to
 revert. Where the repository runs a revert routine (Forja's `infra/runner/revert.py`, on its own
 server with the App's key, never in GitHub's secrets), the revert pull request opens by itself,
-labelled `revert` and `ready`, and merges once green.
+labelled `revert` and `ready`, and merges once green. That routine is code, not an agent (no model,
+it only reverts the commit CI named), so its pull requests carry no `source:agent` and wait for no
+approval.
 
 A repository without the merge workflow yet: the session waits with one background command per
 push and merges by hand at the tested commit:
