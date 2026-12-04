@@ -108,7 +108,8 @@ it `ready` and ends its turn: it does not wait for CI. The workflow (Forja's
 squash, with the title and the number as subject and the hyphen lines of *What* as body, when every
 check on the head commit is green and the pull request carries `ready`, or, for `source:agent`,
 the owner's approving review of that commit. It never merges a draft, and never while the base
-branch's own CI is red, except a pull request labelled `revert`. A failed check or a conflict
+branch's own CI is red, except a pull request labelled `revert` (the revert of what broke it) or
+`fix-main` (its fix). A failed check or a conflict
 turns `ready` into `needs-fix`: whoever next works on that branch fixes it and labels `ready`
 again.
 
@@ -116,7 +117,9 @@ There is no merge queue (not offered on these plans) and branches need not be up
 merge, so the order is **first green, first merged**. The base branch runs every suite after each
 merge, a newer merge cancelling the older run so a burst is tested once; green moves the tag
 `last-known-green`, which is what deploys, and red opens a `type:fix` issue naming the commit to
-revert.
+revert. Where the repository runs a revert routine (Forja's `infra/runner/revert.py`, on its own
+server with the App's key, never in GitHub's secrets), the revert pull request opens by itself,
+labelled `revert` and `ready`, and merges once green.
 
 A repository without the merge workflow yet: the session waits with one background command per
 push and merges by hand at the tested commit:

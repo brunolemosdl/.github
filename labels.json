@@ -88,5 +88,10 @@
     "name": "revert",
     "color": "b60205",
     "description": "Reverts what broke main: merges even while main is red"
+  },
+  {
+    "name": "fix-main",
+    "color": "b60205",
+    "description": "Fixes what broke main: merges even while main is red"
   }
 ]
