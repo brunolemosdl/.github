@@ -93,7 +93,7 @@ opened again:
 | Problem | Fix, on the same pull request |
 |---|---|
 | Title or body wrong | `gh pr edit`; only the policy check runs again |
-| A check fails (`needs-fix`) | New commits on the branch, then label `ready` again |
+| A check fails (`needs-fix`) | New commits on the branch, the tier's review of the fix, then label `ready` again |
 | The base moved or conflicts | `gh pr update-branch <n>`, or merge the base locally, resolve and push |
 | A commit's author or a tool trailer rejected | Amend, then `git push --force-with-lease --force-if-includes` |
 
@@ -102,8 +102,9 @@ the default branch, `staging`, a release branch, or a branch someone else pushed
 request is closed only when its task is dropped, with a one-line reason.
 
 **Merging.** Merges happen only through the repository's merge workflow, at the commit CI tested;
-GitHub's native auto-merge stays off. After the push, the session reviews its pull request, labels
-it `ready` and ends its turn: it does not wait for CI. The workflow (Forja's
+GitHub's native auto-merge stays off. After the push, the pull request gets the review its risk
+tier asks for (*Agents*), and only then is it labelled `ready`, since `ready` is what lets it
+merge; the session then ends its turn: it does not wait for CI. The workflow (Forja's
 `.github/workflows/merge.yml` and `scripts/merge.py`, the model for every repository) merges by
 squash, with the title and the number as subject and the hyphen lines of *What* as body, when every
 check on the head commit is green and the pull request carries `ready`, or, for `source:agent`,
@@ -188,7 +189,8 @@ starts agents, reads their reports, and starts a new session per theme.
 | 1 | Ordinary code | One `reviewer` (Sonnet) |
 | 2 | Gateway, policy, grants, migrations, money, secrets, infrastructure, CI, agent permissions, other people's messages | One `reviewer-high` (Opus) with the security checklist |
 
-No agent waits for CI: it pushes, labels `ready` and ends.
+No agent waits for CI: it pushes and ends. A working agent labels `ready` itself only at tier
+0; at tiers 1 and 2 the orchestrator labels it once the tier's reviewer approves.
 
 ## Forja
 
@@ -231,9 +233,11 @@ any code ([`ENGINEERING.md`](ENGINEERING.md), section 9).
 Every other pull request, opened by a session working with the owner, is reviewed by that
 session and merged by the merge workflow:
 
-1. Review the diff as a senior engineer would (the handbook's `quality-review` skill), and
-   add `security-audit` for anything touching login, money, admin, personal data, webhooks,
-   secrets, infrastructure or dependencies. Fix what it finds before merging.
+1. Review the diff as its risk tier asks (*Agents*): tier 0 the checks only, tier 1 a
+   `reviewer` in a fresh context (the handbook's `quality-review` skill), tier 2 a
+   `reviewer-high` with the security checklist (`security-audit` for login, money, admin,
+   personal data, webhooks, secrets, infrastructure or dependencies). Fix what it finds before
+   merging.
 2. Label it `ready`: the merge workflow merges it when every check passes, at the tested
    commit (*Pull requests*). Never bypass a protection; force-push only as *Pull requests*
    allows.

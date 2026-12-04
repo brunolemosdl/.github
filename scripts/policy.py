@@ -154,7 +154,8 @@ def local_pr(branch: str) -> dict | None:
 
 def local_main(argv: list[str]) -> int:
     """The check before a push: the same rules, from the work branch and its commits."""
-    base = argv[argv.index("--base") + 1] if "--base" in argv else "origin/main"
+    i = argv.index("--base") + 1 if "--base" in argv else 0
+    base = argv[i] if 0 < i < len(argv) else "origin/main"
     owner = os.environ.get("OWNER_NAME", "Bruno Lemos")
     branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
     if branch in ("main", "staging", "HEAD") or branch.startswith(EXEMPT_BRANCHES):
