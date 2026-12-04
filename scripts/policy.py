@@ -4,6 +4,12 @@
 Run by the reusable workflow `.github/workflows/policy.yml` inside the checked-out
 repository, with the pull request event in GITHUB_EVENT_PATH. Prints every problem
 found and exits 1 if there is any. Standard library only.
+
+`policy.py --local [--base <ref>]` runs the same check before a push, from the work branch:
+the branch name, its commits and the lines it adds against `origin/main` (or `--base`), and,
+when the branch already has a pull request (`gh pr view`, skipped when `gh` is missing or
+offline), its title and body. A repository's pre-push hook calls it, so the check never fails
+in CI first.
 """
 
 from __future__ import annotations
@@ -131,7 +137,56 @@ def check_release_flow(branch: str, target: str, title: str) -> tuple[str, list[
     return "work", [f"pull requests go into staging (or main for a release), not '{target}'"]
 
 
+def local_pr(branch: str) -> dict | None:
+    """The pull request of the branch, as the event would carry it, or None (none yet, no gh)."""
+    try:
+        r = subprocess.run(
+            ["gh", "pr", "view", branch, "--json", "title,body,author"],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None
+    data = json.loads(r.stdout)
+    return {"title": data.get("title", ""), "body": data.get("body") or "", "login": (data.get("author") or {}).get("login", "")}
+
+
+def local_main(argv: list[str]) -> int:
+    """The check before a push: the same rules, from the work branch and its commits."""
+    base = argv[argv.index("--base") + 1] if "--base" in argv else "origin/main"
+    owner = os.environ.get("OWNER_NAME", "Bruno Lemos")
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch in ("main", "staging", "HEAD") or branch.startswith(EXEMPT_BRANCHES):
+        print(f"{branch}: not a work branch, nothing to check")
+        return 0
+    errs: list[str] = []
+    m = BRANCH.match(branch)
+    task = m[2] if m else None
+    if not m:
+        errs.append(f"branch '{branch}' is not `<type>/task-<n>/<scope>/<short-description>`")
+    pr = local_pr(branch)
+    if pr:
+        errs += check_header(pr["title"], "title", task)
+        closes = CLOSES.findall(pr["body"])
+        if not closes:
+            errs.append("body: start with `Closes #<issue>`")
+        elif task and task not in closes:
+            errs.append(f"body: closes #{', #'.join(closes)} but the branch is task-{task}")
+    log = git("log", "--format=%H%x1f%an%x1f%B%x1e", "HEAD", f"^{base}")
+    for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
+        sha, author, message = rec.split("\x1f", 2)
+        errs += check_commit(sha, message, author, owner)
+    errs += check_added(git("diff", "--unified=0", f"{base}...HEAD"))
+    for e in errs:
+        print(f"policy: {e}", file=sys.stderr)
+    print(f"policy: {len(errs)} problem(s), fix them before the push" if errs else "policy: the branch follows the standard")
+    return 1 if errs else 0
+
+
 def main() -> int:
+    if "--local" in sys.argv:
+        return local_main(sys.argv)
     event = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
     pr = event["pull_request"]
     owner = os.environ.get("OWNER_NAME", "")

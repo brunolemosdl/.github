@@ -1,6 +1,10 @@
 import importlib.util
+import os
 import pathlib
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("policy", pathlib.Path(__file__).parent.parent / "scripts" / "policy.py")
 policy = importlib.util.module_from_spec(spec)
@@ -58,6 +62,52 @@ class Policy(unittest.TestCase):
         self.assertEqual(policy.check_message("a", "chore(release): v0.4.0", OWNER, OWNER, "2"), [])
         self.assertTrue(policy.RELEASE.match("chore(release): v1.10.0"))
         self.assertFalse(policy.RELEASE.match("chore(release): v01.0.0"))
+
+
+class Local(unittest.TestCase):
+    """`policy.py --local`: the pre-push check on a throwaway repository, with no pull request."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        env = {"GIT_AUTHOR_NAME": OWNER, "GIT_AUTHOR_EMAIL": "o@x", "GIT_COMMITTER_NAME": OWNER, "GIT_COMMITTER_EMAIL": "o@x"}
+        self.env = mock.patch.dict(os.environ, env)
+        self.env.start()
+        self.git("init", "-q", "-b", "main")
+        self.commit("README.md", "start\n", "docs(repo): [TASK-1] start")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def tearDown(self):
+        self.env.stop()
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    def commit(self, path, text, message, author=None):
+        pathlib.Path(path).write_text(text)
+        self.git("add", path)
+        extra = ["--author", f"{author} <a@x>"] if author else []
+        self.git("commit", "-q", "-m", message, *extra)
+
+    def run_local(self):
+        with mock.patch.object(policy, "local_pr", return_value=None):
+            return policy.local_main(["policy.py", "--local"])
+
+    def test_a_good_branch_passes(self):
+        self.git("checkout", "-q", "-b", "feat/task-2/repo/add-x")
+        self.commit("x.md", "a line, with a comma\n", "wip")
+        self.assertEqual(self.run_local(), 0)
+
+    def test_a_bad_branch_an_em_dash_and_a_trailer_fail(self):
+        self.git("checkout", "-q", "-b", "my-branch")
+        self.commit("x.md", "a line \u2014 with a dash\n", "wip\n\nCo-Authored-By: Someone <x@y>")
+        self.assertEqual(self.run_local(), 1)
+
+    def test_main_is_not_checked(self):
+        self.assertEqual(self.run_local(), 0)
 
 
 if __name__ == "__main__":

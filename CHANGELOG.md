@@ -19,6 +19,9 @@ yet; changes stay under `Unreleased` until it is.
   ([#15](https://github.com/brunolemosdl/.github/issues/15)).
 - `policy.yml` takes an input `runner` (default `ubuntu-latest`), so a repository with its own
   runner runs `policy / check` there ([#27](https://github.com/brunolemosdl/.github/issues/27)).
+- `CONTRIBUTING.md`: the agent roles, the brief, the limits and the scope gate, review by risk
+  tier, CI only when ready, and Forja's own policy; `scripts/policy.py --local` runs the same
+  check before a push ([#39](https://github.com/brunolemosdl/.github/issues/39)).
 
 ### Changed
 

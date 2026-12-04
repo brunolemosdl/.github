@@ -81,9 +81,9 @@ tool trailer are checked.
 
 The title is the commit header. The body follows the template and starts with
 `Closes #<issue>`. Before opening it, the author runs the fast local checks
-([`ENGINEERING.md`](ENGINEERING.md), section 8) and a review of the diff in a fresh context
-(correctness and security) and answers every finding; after three rounds without converging,
-the author stops and asks the owner. A new feature carries its spec (`docs/specs/`,
+([`ENGINEERING.md`](ENGINEERING.md), section 8) and the review its risk tier asks for (*Agents*)
+and answers every finding; after three rounds without converging, the author stops and asks the
+owner. A new feature carries its spec (`docs/specs/`,
 [`ENGINEERING.md`](ENGINEERING.md), section 7). A pull request does not edit `CHANGELOG.md`: the
 release writes it from the merged titles (section 5).
 
@@ -123,6 +123,16 @@ labelled `revert` and `ready`, and merges once green. That routine is code, not 
 it only reverts the commit CI named), so its pull requests carry no `source:agent` and wait for no
 approval.
 
+**CI only when ready.** Where the repository has the merge workflow, an intermediate push runs
+only the light jobs (change detection, docs and the policy); the heavy jobs (tests, builds) run
+when the pull request carries `ready` (or `source:agent`), and always on the base branch. A job
+`full` closes a ready run, and the merge workflow merges only on its success, so a skipped job
+never passes for a green one. The policy also runs before every push, from the repository's
+`pre-push` hook (`scripts/policy.py --local` of this repository), so it does not fail in CI
+first. A failed check turns into a comment on the pull request with the tail of the failing
+log and the label `needs-fix`: a new, cheap agent fixes it from the brief and that comment,
+instead of resuming the long session that wrote the change.
+
 A repository without the merge workflow yet: the session waits with one background command per
 push and merges by hand at the tested commit:
 
@@ -133,6 +143,75 @@ gh pr merge <n> --squash --match-head-commit <sha> --subject "<title> (#<n>)" --
 
 No `until`, `while` or `sleep` polling loops, no second watch on the same pull request, and every
 background command stopped before the session ends.
+
+## Agents
+
+Work is delegated to role agents, decided by the owner on 2026-12-03 (#38). Their definitions
+live in `brunolemosdl/claude-config` (`agents/`), linked into every machine's `~/.claude/agents`.
+
+| Role | Model | For |
+|---|---|---|
+| `brief` | Haiku | Turns a problem into a brief written in the issue |
+| `builder` | Sonnet | Implements one brief, in its own worktree |
+| `mechanic` | Haiku | Mechanical changes: renames, docs, triage, fixing a failed check |
+| `architect` | Opus | Plans, designs and hard tasks |
+| `reviewer` | Sonnet | Reviews a tier 1 diff from the diff and the brief only |
+| `reviewer-high` | Opus | Reviews a tier 2 diff with the security checklist |
+
+**The brief.** Every task has one brief, written once in its issue (the `brief` issue form, or a
+comment) and passed whole as the agent's prompt; the agent reads it instead of the repository's
+documents:
+
+```markdown
+Issue: brunolemosdl/<repo>#<n>
+Symptom and evidence: what happens, with the log, command output or numbers and their source
+Goal: what will be true when this is done
+Owns: the paths the agent may change, in backticks, one per line (at most 10 files)
+Out of scope: what it must not touch or decide
+Done when: checkable statements
+Risk tier: 0, 1 or 2
+Test command: the one command that proves it
+Size: S, M or L (split an L)
+```
+
+**Limits.** At most 3 working agents and 1 reviewer at once, one worktree each, nesting depth
+2. A scope gate (a hook of `claude-config`) refuses an agent whose prompt lacks Issue, Goal,
+Owns, Out of scope, Done when or Risk tier, whose `Owns` overlaps a running agent's, or that
+would be the 4th working agent. The main session orchestrates: it opens issues and briefs,
+starts agents, reads their reports, and starts a new session per theme.
+
+**Review by risk tier**, set by the changed paths (an agent may raise the tier, never lower it):
+
+| Tier | Paths | Review |
+|---|---|---|
+| 0 | Docs, tests, copy | The checks only |
+| 1 | Ordinary code | One `reviewer` (Sonnet) |
+| 2 | Gateway, policy, grants, migrations, money, secrets, infrastructure, CI, agent permissions, other people's messages | One `reviewer-high` (Opus) with the security checklist |
+
+No agent waits for CI: it pushes, labels `ready` and ends.
+
+## Forja
+
+Policy specific to `brunolemosdl/forja`, kept here so its `CLAUDE.md` holds only what a coding
+agent needs:
+
+- **Scope.** Until Forja's v1 the software has priority, and the dissertation starts after it
+  (owner, 2026-11-25). v1 is the whole plan, phases 0 to 7; the defence is still due by
+  2027-03-01, revisited on 2026-12-14. The agent builds and reviews its own work; the owner
+  decides. No component, phase or tool outside the plan: a new idea goes to the monthly radar
+  (architecture, section 23) and enters only through a decision record.
+- **The night shift** (`infra/claude`, 00:00 to 07:00) opens pull requests with `source:agent`
+  that wait for the owner's approval, and asks for it only when a pull request is whole (every
+  check green, safe to deploy, no conflict). Once a morning it rebases its ready pull requests on
+  `main` in the order that avoids conflicts and sends him one message (WhatsApp, through the
+  agents' questions of forja#546) listing them in that order.
+- **Worktrees.** Each session works in its own worktree (`~/workspace/forja-<subject>`), since
+  other sessions use the main checkout. It removes its worktree without asking once the pull
+  request is merged, it is clean and no process uses it (`git worktree remove`, never `--force`),
+  and says so in one line (owner, 2026-12-03); any other worktree needs his yes.
+- **State and changelog.** The pull request updates the state of the area it changes (current
+  state only, ADR-73) and the feature's spec; it never edits `CHANGELOG.md`.
+- **Session end.** Tell the owner, in 3 to 5 lines, what he should record or decide.
 
 ## Web pages
 
