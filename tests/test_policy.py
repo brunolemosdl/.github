@@ -65,6 +65,18 @@ class Policy(unittest.TestCase):
         self.assertTrue(closes("Closes brunolemosdl/forja#21\nCloses #22", "2022"))
         self.assertTrue(closes("Some words\n\nCloses #2022", "2022"))
         self.assertTrue(closes("", "2022"))
+        # only the Closes lines at the top count
+        self.assertTrue(closes("Closes #22\n<!-- Closes brunolemosdl/x#2022 -->", "2022"))
+        self.assertTrue(closes("Closes #22\n> Closes #2022", "2022"))
+        self.assertTrue(closes("Closes #22\n\n```\nCloses #2022\n```", "2022"))
+        self.assertTrue(closes("Closes #22\n\nCloses #2022", "2022"))
+        # ASCII keywords on one line
+        self.assertTrue(closes("Clo\u017fes #2022", "2022"))
+        self.assertTrue(closes("Closes\n#2022", "2022"))
+
+    def test_closes_ignores_prose_below_the_closes_lines(self):
+        body = "Closes #2022\n\nUpstream, vercel/next.js fixes vercel/next.js#123."
+        self.assertEqual(policy.check_closes(body, "2022"), [])
 
     def test_release_flow(self):
         flow = policy.check_release_flow

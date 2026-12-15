@@ -28,8 +28,8 @@ TRAILER = re.compile(r"^(co-authored-by|signed-off-by|generated-by|reviewed-by|a
 TOOLING = re.compile(r"(generated|written|created) (with|by) (claude|copilot|chatgpt|an? ai)|\U0001F916", re.I)
 # `Closes #22` (this repository) or `Closes <owner>/<repo>#2022` (the issue of record, when this
 # pull request mirrors an issue of another repository); the owner is checked by `check_closes`.
-CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+(?:([\w.-]+)/([\w.-]+))?#(\d+)\b", re.I)
-CLOSES_FIRST = re.compile(r"(?:closes|fixes|resolves)\s+(?:[\w.-]+/[\w.-]+)?#\d+\b", re.I)
+CLOSES = re.compile(r"\b(?:closes|fixes|resolves)[ \t]+(?:([\w.-]+)/([\w.-]+))?#(\d+)\b", re.I | re.A)
+CLOSES_FIRST = re.compile(r"(?:closes|fixes|resolves)[ \t]+(?:[\w.-]+/[\w.-]+)?#\d+\b", re.I | re.A)
 CLOSES_OWNER = "brunolemosdl"
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -51,15 +51,21 @@ MAX_HEADER = 100
 
 
 def check_closes(body: str, task: str | None) -> list[str]:
-    """The body starts with a `Closes` line, and the branch's task is among the issues it closes.
+    """The body starts with `Closes` lines, and the branch's task is among the issues they close.
 
     The task may be a local `#n` or a `brunolemosdl/<repo>#n` reference, so a pull request that
     mirrors an issue of another repository of the organisation can name the issue of record.
     """
-    if not CLOSES_FIRST.match(body.lstrip()):
+    # only the run of `Closes` lines at the top counts: prose, quotes, comments and code blocks below it do not
+    block = []
+    for line in body.lstrip().splitlines():
+        if not CLOSES_FIRST.match(line.strip()):
+            break
+        block.append(line.strip())
+    if not block:
         return ["body: start with `Closes #<issue>` or `Closes brunolemosdl/<repo>#<issue>`"]
     errs, numbers = [], []
-    for owner, repo, n in CLOSES.findall(body):
+    for owner, repo, n in CLOSES.findall("\n".join(block)):
         if owner and owner.lower() != CLOSES_OWNER:
             errs.append(f"body: closes {owner}/{repo}#{n}, only {CLOSES_OWNER} repositories may be named")
         else:
