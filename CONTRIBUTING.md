@@ -29,7 +29,7 @@ An issue from the owner's own request is born `status:ready`; one an agent found
 
 ## Branches
 
-```
+```text
 <type>/<task-id>/<scope>/<short-description>
 feat/task-123/auth/password-reset
 ```
@@ -38,13 +38,13 @@ Lowercase, English, words joined by hyphens, task id required. One issue per bra
 
 ## Commits
 
-```
+```text
 <type>(<scope>): [<task-id>] <short description>
 
 <detailed description>
 ```
 
-```
+```text
 feat(auth): [TASK-123] add password reset functionality
 
 - Implement password reset endpoint.
@@ -59,7 +59,7 @@ tool trailer are checked.
 
 - Conventional Commits with the scope required and the task id whenever there is an issue.
 - The short description is English, imperative, lowercase, without a final period.
-- A simple change is that one line. A complex one adds a blank line and one `- ` line per
+- A simple change is that one line. A complex one adds a blank line and one hyphen line per
   change made.
 - The author is the owner. No co-author, no tool trailer, no trace of AI tooling.
 
@@ -81,19 +81,19 @@ tool trailer are checked.
 
 The title is the commit header. The body follows the template and starts with
 `Closes #<issue>`. Before opening it, the author runs the fast local checks
-([`ENGINEERING.md`](ENGINEERING.md), section 8) and the review its risk tier asks for (*Agents*)
-and answers every finding; after three rounds without converging, the author stops and asks the
-owner. A new feature carries its spec (`docs/specs/`,
+([`ENGINEERING.md`](ENGINEERING.md), section 8) and writes its `## Self-check`; the review its
+risk tier asks for follows, in the order of *Review*, and the author answers every finding in at
+most two fix loops. A new feature carries its spec (`docs/specs/`,
 [`ENGINEERING.md`](ENGINEERING.md), section 7). A pull request does not edit `CHANGELOG.md`: the
 release writes it from the merged titles (section 5).
 
-**One task, one branch, one pull request.** A pull request is fixed in place, never closed and
-opened again:
+**One task, one branch, one pull request**; for a domain, one wave per pull request (*Domain
+waves*). A pull request is fixed in place, never closed and opened again:
 
 | Problem | Fix, on the same pull request |
 |---|---|
 | Title or body wrong | `gh pr edit`; only the policy check runs again |
-| A check fails (`needs-fix`) | New commits on the branch, the tier's review of the fix, then label `ready` again |
+| A check fails (`needs-fix`) | New commits on the branch, the delta review of the fix (*Review*), then label `ready` again |
 | The base moved or conflicts | `gh pr update-branch <n>`, or merge the base locally, resolve and push |
 | A commit's author or a tool trailer rejected | Amend, then `git push --force-with-lease --force-if-includes` |
 
@@ -103,32 +103,54 @@ request is closed only when its task is dropped, with a one-line reason.
 
 **Merging.** Merges happen only through the repository's merge workflow, at the commit CI tested;
 GitHub's native auto-merge stays off. After the push, the pull request gets the review its risk
-tier asks for (*Agents*), and only then is it labelled `ready`, since `ready` is what lets it
+tier asks for (*Review*), and only then is it labelled `ready`, since `ready` is what lets it
 merge; the session then ends its turn: it does not wait for CI. The workflow (Forja's
 `.github/workflows/merge.yml` and `scripts/merge.py`, the model for every repository) merges by
 squash, with the title and the number as subject and the hyphen lines of *What* as body, when every
 check on the head commit is green and the pull request carries `ready`, or, for `source:agent`,
-the owner's approving review of that commit. It never merges a draft, and never while the base
-branch's own CI is red, except a pull request labelled `revert` (the revert of what broke it) or
-`fix-main` (its fix). A failed check or a conflict
+the owner's approving review of that commit. It never merges a draft, and it holds a pull
+request while the base branch is red, as *Red base branch* says. A failed check or a conflict
 turns `ready` into `needs-fix`: whoever next works on that branch fixes it and labels `ready`
 again.
 
 There is no merge queue (not offered on these plans) and branches need not be up to date to
-merge, so the order is **first green, first merged**. The base branch runs every suite after each
-merge, a newer merge cancelling the older run so a burst is tested once; green moves the tag
-`last-known-green`, which is what deploys, and red opens a `type:fix` issue naming the commit to
-revert. Where the repository runs a revert routine (Forja's `infra/runner/revert.py`, on its own
-server with the App's key, never in GitHub's secrets), the revert pull request opens by itself,
-labelled `revert` and `ready`, and merges once green. That routine is code, not an agent (no model,
-it only reverts the commit CI named), so its pull requests carry no `source:agent` and wait for no
-approval.
+merge, so the order is **first green, first merged**. Where the repository has the covered check
+(ADR-94, section 2), the workflow merges only a tree a pull request run already tested: when the
+base moved and the delta reaches what that run covered, it updates the branch instead and keeps
+`ready`. The merge runs no test: the release tag moves to the squash commit and the deploy
+follows within minutes (ADR-94, section 6). The base branch then runs every suite after the
+merges, once for every merge since the last full run, and nightly when none passed in the
+previous 12 hours; these runs sit off the path of any merge and gate only `last-known-green` and
+the red-base rule. Red opens a `type:fix` issue naming the commit to revert. Where the repository
+runs a revert routine (Forja's `infra/runner/revert.py`, on its own server with the App's key,
+never in GitHub's secrets), the revert pull request opens by itself, labelled `revert` and
+`ready`, and merges once green. That routine is code, not an agent (no model, it only reverts
+the commit CI named), so its pull requests carry no `source:agent` and wait for no approval.
 
-**CI only when ready.** Where the repository has the merge workflow, an intermediate push runs
-only the light jobs (change detection, docs and the policy); the heavy jobs (tests, builds) run
-when the pull request carries `ready` (or `source:agent`), and always on the base branch. A job
-`full` closes a ready run, and the merge workflow merges only on its success, so a skipped job
-never passes for a green one. The policy also runs before every push, from the repository's
+**Red base branch** (ADR-94, section 3). Red is the newest finished full run of the base branch
+failed on a test that fails again when replayed; a failure that names no failing test is re-run
+once first and is not red. Red ends when a later full run is green; a run in progress holds
+nothing. While red:
+
+| Pull request | Merges? |
+|---|---|
+| `revert` or `fix-main` | Yes, always |
+| Tier 0 | Yes |
+| Tier 1 whose domains and selected tests do not meet the failing tests' domains | Yes |
+| Tier 1 that meets them | Held |
+| Tier 2 | Held |
+| Anything but `revert` and `fix-main`, once red lasts 2 hours | Held; the merge pass comments once on the culprit issue so the orchestrator acts |
+
+Red freezes `last-known-green` but not the release tag: what the table lets through deploys
+forward as usual.
+
+**CI by label.** Where the repository has the merge workflow, an intermediate push runs only the
+light jobs (change detection, docs and the policy). The heavy jobs (tests, builds) run when the
+pull request carries `test` or `ready` (or `source:agent`), and always on the base branch. The
+author sets `test` itself once its `## Self-check` is written, so the heavy jobs run beside the
+review (ADR-94, section 4); only `ready` merges. A job `full` closes a run, and the merge
+workflow merges only on its success, so a skipped job never passes for a green one. The policy
+also runs before every push, from the repository's
 `pre-push` hook (`scripts/policy.py --local` of this repository), so it does not fail in CI
 first. A failed check turns into a comment on the pull request with the tail of the failing
 log and the label `needs-fix`: a new, cheap agent fixes it from the brief and that comment,
@@ -144,6 +166,48 @@ gh pr merge <n> --squash --match-head-commit <sha> --subject "<title> (#<n>)" --
 
 No `until`, `while` or `sleep` polling loops, no second watch on the same pull request, and every
 background command stopped before the session ends.
+
+## Domain waves
+
+Decided in ADR-94 (`docs/adr/0094-domain-waves-and-a-merge-that-trusts-the-tested-tree.md` of
+`brunolemosdl/forja`, accepted by the owner on 2026-12-15). Where a repository has a domain map
+(Forja's `core/domains.toml`), the work is a few large pull requests, each solving as much as it
+can of one domain, instead of one small pull request per task.
+
+- **A wave** is one goal in one domain: its folders, its spec, its state page and its app
+  screens.
+- **The epic issue** holds the brief at the wave's level (`Owns` may name the domain's folders)
+  and a `## Wave` checklist, one line per sub-task:
+  `- [ ] <what>: <done when> (Owns: <files>; tier <t>)`. Sub-tasks are lines, not issues. The
+  pull request says `Closes #<epic>` and copies the checklist ticked in its `## Wave` section.
+- **Limits.** At most 12 checklist items; about 3,000 changed lines outside tests, generated
+  files and lockfiles; 100 files; one domain plus its docs; built within one working day. What
+  does not fit is the next wave. The limits in force are printed by
+  `scripts/flow-metrics.py --limits`, which reads the last 10 merges into the base branch: with
+  2 or more of them reverted or rolled back by the deploy, or 2 or more red-base episodes begun
+  in them, the limits fall to 1,500 lines, 50 files and 8 items, and rise again once 10 merges in
+  a row show at most 1. The `## Self-check` prints the limits it was measured against.
+- **One commit per checklist item**, self-contained, whose own tests pass at that commit. The
+  lead keeps the series linear: a helper's work lands as its item's commit, rebased or
+  cherry-picked onto the wave's branch, never merged. The squash still makes one commit on the
+  base branch.
+- **A team inside one branch.** A lead (`architect` when the design is open, `builder` otherwise)
+  makes the branch and its worktree and owns the domain's shared files (its `__init__.py` and
+  `api.py`, the registries' entries, the spec, the state page). Up to two helpers, so at most 3
+  working agents (*Agents*), each in its own worktree on a local branch cut from the wave's
+  branch, with a sub-brief that names `Epic: #<n>` and owns the files of its checklist lines (at
+  most 10, disjoint from every other running agent's). Helpers commit and end: they never push or
+  open a pull request. The lead rebases or cherry-picks each helper's commit, resolves, runs the
+  self-check and pushes. Two sub-tasks that need one file go to the same helper, or one after
+  the other.
+- **What still gets its own small pull request**, merged before the wave that needs it: every
+  tier 2 path; anything in the shared set (the platform code, test fixtures and `conftest.py`,
+  lockfiles, the Dockerfile, migrations, `.github/workflows/` and the merge and test-selection
+  scripts), whose change runs the whole suite in its pull request; a change in another domain;
+  and a docs-only or copy fix, which stays tier 0. A migration goes first as an *expand* pull
+  request; the *contract* that drops, renames or narrows comes after no deployed code reads it,
+  and one that drops or rewrites data needs the owner's yes for that exact action before it
+  merges. A wave that cannot be split from a tier 2 change is tier 2 as a whole.
 
 ## Agents
 
@@ -175,8 +239,8 @@ Test command: the one command that proves it
 Size: S, M or L (split an L)
 ```
 
-**Limits.** At most 3 working agents and 1 reviewer at once, one worktree each, nesting depth
-2. A scope gate (a hook of `claude-config`) refuses an agent whose prompt lacks Issue, Goal,
+**Limits.** At most 3 working agents at once, and 1 reviewer at once, or up to 3 for the
+per-commit pass of a wave (*Review*); one worktree each, nesting depth 2. A scope gate (a hook of `claude-config`) refuses an agent whose prompt lacks Issue, Goal,
 Owns, Out of scope, Done when or Risk tier, whose `Owns` overlaps a running agent's, or that
 would be the 4th working agent. The main session orchestrates: it opens issues and briefs,
 starts agents, reads their reports, and starts a new session per theme.
@@ -186,8 +250,10 @@ starts agents, reads their reports, and starts a new session per theme.
 | Tier | Paths | Review |
 |---|---|---|
 | 0 | Docs, tests, copy | The checks only |
-| 1 | Ordinary code | One `reviewer` (Sonnet) |
-| 2 | Gateway, policy, grants, migrations, money, secrets, infrastructure, CI, agent permissions, other people's messages | One `reviewer-high` (Opus) with the security checklist |
+| 1 | Ordinary code | A `reviewer` (Sonnet) |
+| 2 | Gateway, policy, grants, migrations, money, secrets, infrastructure, CI, agent permissions, other people's messages | A `reviewer-high` (Opus) with the security checklist |
+
+A pull request has one review, by the tier of its riskiest path; how it runs is in *Review*.
 
 No agent waits for CI: it pushes and ends. A working agent labels `ready` itself only at tier
 0; at tiers 1 and 2 the orchestrator labels it once the tier's reviewer approves.
@@ -233,15 +299,42 @@ any code ([`ENGINEERING.md`](ENGINEERING.md), section 9).
 Every other pull request, opened by a session working with the owner, is reviewed by that
 session and merged by the merge workflow:
 
-1. Review the diff as its risk tier asks (*Agents*): tier 0 the checks only, tier 1 a
+1. Self-check: the author fills the pull request's `## Self-check` (below).
+2. Label `test`: the author sets it after its self-check; the heavy jobs start and run beside
+   the review (*Pull requests*, *CI by label*).
+3. Review the diff as its risk tier asks (*Agents*): tier 0 the checks only, tier 1 a
    `reviewer` in a fresh context (the handbook's `quality-review` skill), tier 2 a
    `reviewer-high` with the security checklist (`security-audit` for login, money, admin,
-   personal data, webhooks, secrets, infrastructure or dependencies). Fix what it finds before
-   merging.
-2. Label it `ready`: the merge workflow merges it when every check passes, at the tested
-   commit (*Pull requests*). Never bypass a protection; force-push only as *Pull requests*
-   allows.
-3. After the merge, the next session checks the deploy and tells the owner what went in.
+   personal data, webhooks, secrets, infrastructure or dependencies). Fix what it finds, within
+   the loop limit below, before merging.
+4. Delta review and delta CI of the fixes.
+5. Label it `ready`: the orchestrator at tiers 1 and 2 once the review approves, the author at
+   tier 0. The merge workflow merges it when every check passes, at the tested commit
+   (*Pull requests*). Never bypass a protection; force-push only as *Pull requests* allows.
+6. Deploy follows the merge; the full suite runs after it (*Pull requests*). The next session
+   checks the deploy and tells the owner what went in.
+
+**The self-check** (ADR-94, section 5) comes first, in the pull request's `## Self-check`: each
+checklist item with the commit that does it; the test command and its counts; lint and types of
+the changed files; the selection of `scripts/affected-tests.py`; the size numbers and limits of
+*Domain waves*; and what it did not verify. The reviewer reads the brief, the diff and that
+section, not the repository's documents.
+
+**A wave is reviewed per commit, then as a whole.** Each commit (one checklist item) goes to
+its own reviewer of that commit's tier, up to three at once; each reads the brief's line for
+that item, the commit's diff and the self-check. Then one integration pass, by a reviewer of the
+pull request's tier, reads the whole diff for what crosses commits (names, contracts, duplicated
+code, the state page and the spec) without repeating the per-commit findings. Two clean
+per-commit reviews do not replace the integration pass, and the reviewer checks each ticked line
+against its commit.
+
+**Findings and re-reviews.** Findings are numbered and marked *blocker*, *should* or *nit*; a
+nit never causes a round. Every review ends with `Reviewed-at: <sha>`, and a re-review reads only
+the delta, `git diff <Reviewed-at>..<head>`, and the open findings.
+
+**At most two fix loops.** The agent that wrote the code fixes at most twice. After its second
+fix, what is still open goes to a fresh agent from the review comment, or to the owner when it
+is a disagreement about the design.
 
 What still waits for the owner is a decision, not a review: deleting data, spending money,
 messages to other people, changing what an ADR says, and releasing an app to production
