@@ -61,7 +61,8 @@ tool trailer are checked.
 - The short description is English, imperative, lowercase, without a final period.
 - A simple change is that one line. A complex one adds a blank line and one hyphen line per
   change made.
-- The author is the owner. No co-author, no tool trailer, no trace of AI tooling.
+- The author is the owner. No co-author, no tool trailer, no trace of AI tooling. The one other
+  author accepted is the merge App (`forja-merge[bot]`), only on the merge of the base into the branch.
 
 | Type | For |
 |---|---|

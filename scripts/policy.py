@@ -47,6 +47,9 @@ BACK_MERGE = re.compile(r"^chore\(release\): merge v\d+\.\d+\.\d+ back into stag
 RELEASE_BRANCH = re.compile(r"^release/v\d+\.\d+\.\d+$")
 EXEMPT_BRANCHES = ("renovate/", "dependabot/")
 EXEMPT_AUTHORS = ("renovate[bot]", "dependabot[bot]")
+# Apps allowed to author the merge of the base into a work branch (`PUT /pulls/<n>/update-branch`
+# made with the App's token). Only that merge passes for them, see `check_commit`.
+MERGE_APPS = ("forja-merge[bot]",)
 MAX_HEADER = 100
 
 
@@ -110,20 +113,36 @@ def check_message(sha: str, message: str, author: str, owner: str, task: str | N
     return errs
 
 
-def check_commit(sha: str, message: str, author: str, owner: str) -> list[str]:
+def check_commit(sha: str, message: str, author: str, owner: str, parents: tuple[str, ...] = (), on_base=None) -> list[str]:
     """What a commit of a work branch must respect: the owner as author and no tool trailer.
 
     Its header is free: work merges by squash, so only the pull request title (checked
-    separately) and the body the merging session writes reach the base branch. A merge
-    commit from the base is fine. Both problems found here are fixed in place, with an
-    amend and `git push --force-with-lease` on the author's own branch."""
+    separately) and the body the merging session writes reach the base branch. The one author
+    other than the owner is an App of `MERGE_APPS` merging the base into the branch: a commit
+    with two parents whose second parent `on_base` says is on the base (anything else by an
+    App is refused). Both problems found here are fixed in place, with an amend and
+    `git push --force-with-lease` on the author's own branch."""
     where = f"commit {sha[:7]}"
-    errs = [] if not owner or author == owner else [f"{where}: author is '{author}', expected '{owner}'"]
+    merge_app = author in MERGE_APPS and len(parents) == 2 and on_base is not None and on_base(parents[1])
+    errs = [] if not owner or author == owner or merge_app else [f"{where}: author is '{author}', expected '{owner}'"]
     for ln in message.rstrip("\n").split("\n")[1:]:
         if TRAILER.match(ln.strip()):
             errs.append(f"{where}: trailer '{ln.strip()}' is not allowed")
         elif TOOLING.search(ln):
             errs.append(f"{where}: no trace of AI tooling ('{ln.strip()[:40]}')")
+    return errs
+
+
+def check_commits(head: str, base: str, owner: str) -> list[str]:
+    """`check_commit` for every commit of `head` that `base` does not have."""
+    def on_base(sha: str) -> bool:
+        return subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], capture_output=True).returncode == 0
+
+    errs: list[str] = []
+    log = git("log", "--format=%H%x1f%an%x1f%P%x1f%B%x1e", head, f"^{base}")
+    for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
+        sha, author, parents, message = rec.split("\x1f", 3)
+        errs += check_commit(sha, message, author, owner, tuple(parents.split()), on_base)
     return errs
 
 
@@ -199,10 +218,7 @@ def local_main(argv: list[str]) -> int:
     if pr:
         errs += check_header(pr["title"], "title", task)
         errs += check_closes(pr["body"], task)
-    log = git("log", "--format=%H%x1f%an%x1f%B%x1e", "HEAD", f"^{base}")
-    for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
-        sha, author, message = rec.split("\x1f", 2)
-        errs += check_commit(sha, message, author, owner)
+    errs += check_commits("HEAD", base, owner)
     errs += check_added(git("diff", "--unified=0", f"{base}...HEAD"))
     for e in errs:
         print(f"policy: {e}", file=sys.stderr)
@@ -249,10 +265,7 @@ def main() -> int:
         errs.append(f"branch '{branch}' is not `<type>/task-<n>/<scope>/<short-description>`")
     errs += check_header(title, "title", task)
     errs += check_closes(body, task)
-    log = git("log", "--format=%H%x1f%an%x1f%B%x1e", head, f"^{base}")
-    for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
-        sha, author, message = rec.split("\x1f", 2)
-        errs += check_commit(sha, message, author, owner)
+    errs += check_commits(head, base, owner)
     errs += check_added(git("diff", "--unified=0", f"{base}...{head}"))
     for e in errs:
         print(f"::error::{e}")

@@ -43,6 +43,21 @@ class Policy(unittest.TestCase):
         self.assertTrue(commit("a", "fix tests\n\nCo-Authored-By: Someone <x@y>", OWNER, OWNER))
         self.assertTrue(commit("a", "fix tests\n\n- Generated with Claude Code", OWNER, OWNER))
 
+    def test_merge_app_passes_only_on_a_merge_of_the_base(self):
+        commit, app = policy.check_commit, "forja-merge[bot]"
+        on_base = {"base2": True, "side2": False}.get
+        merge = "Merge branch 'main' into feat/task-1/a/b"
+        self.assertEqual(commit("a", merge, app, OWNER, ("head1", "base2"), on_base), [])
+        # another bot, one parent, a second parent off the base, no parents known: refused
+        self.assertTrue(commit("a", merge, "other[bot]", OWNER, ("head1", "base2"), on_base))
+        self.assertTrue(commit("a", merge, app, OWNER, ("head1",), on_base))
+        self.assertTrue(commit("a", merge, app, OWNER, ("head1", "side2"), on_base))
+        self.assertTrue(commit("a", merge, app, OWNER, ("head1", "base2", "base2"), on_base))
+        self.assertTrue(commit("a", merge, app, OWNER))
+        # the trailer and tooling rules still apply to the merge
+        self.assertTrue(commit("a", merge + "\n\nCo-Authored-By: Someone <x@y>", app, OWNER, ("head1", "base2"), on_base))
+        self.assertTrue(commit("a", merge + "\n\n- Generated with Claude Code", app, OWNER, ("head1", "base2"), on_base))
+
     def test_added_lines(self):
         diff = "+++ b/README.md\n+a line — with a dash\n+++ b/app.py\n+key = 'ghp_" + "a" * 36 + "'\n+++ b/ok.md\n+fine, a comma"
         errs = policy.check_added(diff)
@@ -133,6 +148,44 @@ class Local(unittest.TestCase):
     def test_a_bad_branch_an_em_dash_and_a_trailer_fail(self):
         self.git("checkout", "-q", "-b", "my-branch")
         self.commit("x.md", "a line \u2014 with a dash\n", "wip\n\nCo-Authored-By: Someone <x@y>")
+        self.assertEqual(self.run_local(), 1)
+
+    def merge_by(self, author, other):
+        """Merge `other` into the work branch, authored by `author`."""
+        env = {"GIT_AUTHOR_NAME": author, "GIT_COMMITTER_NAME": author}
+        with mock.patch.dict(os.environ, env):
+            self.git("merge", "-q", "--no-ff", "-m", f"Merge branch '{other}' into feat/task-2/repo/add-x", other)
+
+    def update_branch_setup(self):
+        """A work branch with one commit, and a main that moved on (the fetched origin/main)."""
+        self.git("checkout", "-q", "-b", "feat/task-2/repo/add-x")
+        self.commit("x.md", "a line, with a comma\n", "wip")
+        self.git("checkout", "-q", "main")
+        self.commit("y.md", "base moved on\n", "docs(repo): [TASK-1] move on")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "feat/task-2/repo/add-x")
+
+    def test_the_merge_app_merging_the_base_passes(self):
+        self.update_branch_setup()
+        self.merge_by("forja-merge[bot]", "main")
+        self.assertEqual(self.run_local(), 0)
+
+    def test_another_bot_merging_the_base_fails(self):
+        self.update_branch_setup()
+        self.merge_by("other[bot]", "main")
+        self.assertEqual(self.run_local(), 1)
+
+    def test_the_merge_app_merging_something_off_the_base_fails(self):
+        self.update_branch_setup()
+        self.git("checkout", "-q", "-b", "side", "main~1")
+        self.commit("z.md", "side work\n", "wip")
+        self.git("checkout", "-q", "feat/task-2/repo/add-x")
+        self.merge_by("forja-merge[bot]", "side")
+        self.assertEqual(self.run_local(), 1)
+
+    def test_a_plain_commit_by_the_merge_app_fails(self):
+        self.git("checkout", "-q", "-b", "feat/task-2/repo/add-x")
+        self.commit("x.md", "a line, with a comma\n", "wip", author="forja-merge[bot]")
         self.assertEqual(self.run_local(), 1)
 
     def test_main_is_not_checked(self):
