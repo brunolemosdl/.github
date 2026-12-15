@@ -49,6 +49,23 @@ class Policy(unittest.TestCase):
         self.assertEqual(len(errs), 2)
         self.assertTrue(any("em dash" in e for e in errs) and any("GitHub token" in e for e in errs))
 
+    def test_closes_names_the_task_locally_or_across_the_organisation(self):
+        closes = policy.check_closes
+        self.assertEqual(closes("Closes #2022\n\nbody", "2022"), [])
+        self.assertEqual(closes("Closes brunolemosdl/forja#2022", "2022"), [])
+        self.assertEqual(closes("closes BrunoLemosDL/forja#2022\n\nbody", "2022"), [])
+        self.assertEqual(closes("Closes #22\nCloses brunolemosdl/forja#2022", "2022"), [])
+        self.assertEqual(closes("Closes #22\nCloses brunolemosdl/forja#2022", None), [])
+
+    def test_closes_refuses_a_foreign_owner_a_missing_task_and_a_body_not_starting_with_closes(self):
+        closes = policy.check_closes
+        self.assertTrue(closes("Closes evil/x#2022", "2022"))
+        self.assertTrue(closes("Closes #22\nCloses evil/x#2022", "2022"))
+        self.assertTrue(closes("Closes #22", "2022"))
+        self.assertTrue(closes("Closes brunolemosdl/forja#21\nCloses #22", "2022"))
+        self.assertTrue(closes("Some words\n\nCloses #2022", "2022"))
+        self.assertTrue(closes("", "2022"))
+
     def test_release_flow(self):
         flow = policy.check_release_flow
         self.assertEqual(flow("feat/task-1/a/b", "staging", "feat(a): [TASK-1] b"), ("work", []))
