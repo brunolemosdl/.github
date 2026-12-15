@@ -80,7 +80,10 @@ tool trailer are checked.
 ## Pull requests
 
 The title is the commit header. The body follows the template and starts with
-`Closes #<issue>`. Before opening it, the author runs the fast local checks
+`Closes #<issue>`. When the pull request mirrors an issue of another repository of the
+organisation, the issue of record is named by `Closes brunolemosdl/<repo>#<issue>`, alone or on
+the line right after the local `Closes #<issue>`; only these leading `Closes` lines count, and the
+branch's `task-<n>` must match one of them. Before opening it, the author runs the fast local checks
 ([`ENGINEERING.md`](ENGINEERING.md), section 8) and writes its `## Self-check`; the review its
 risk tier asks for follows, in the order of *Review*, and the author answers every finding in at
 most two fix loops. A new feature carries its spec (`docs/specs/`,

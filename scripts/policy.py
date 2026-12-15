@@ -26,7 +26,11 @@ HEADER = re.compile(rf"^({TYPES})\(([a-z0-9]+(?:[-./][a-z0-9]+)*)\)!?: \[TASK-(\
 TRAILER = re.compile(r"^(co-authored-by|signed-off-by|generated-by|reviewed-by|assisted-by)\s*:", re.I)
 # tool signatures, not mentions: a commit may well talk about Claude Code or Copilot
 TOOLING = re.compile(r"(generated|written|created) (with|by) (claude|copilot|chatgpt|an? ai)|\U0001F916", re.I)
-CLOSES = re.compile(r"\b(?:closes|fixes|resolves)\s+#(\d+)\b", re.I)
+# `Closes #22` (this repository) or `Closes <owner>/<repo>#2022` (the issue of record, when this
+# pull request mirrors an issue of another repository); the owner is checked by `check_closes`.
+CLOSES = re.compile(r"\b(?:closes|fixes|resolves)[ \t]+(?:([\w.-]+)/([\w.-]+))?#(\d+)\b", re.I | re.A)
+CLOSES_FIRST = re.compile(r"(?:closes|fixes|resolves)[ \t]+(?:[\w.-]+/[\w.-]+)?#\d+\b", re.I | re.A)
+CLOSES_OWNER = "brunolemosdl"
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("AWS key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -44,6 +48,31 @@ RELEASE_BRANCH = re.compile(r"^release/v\d+\.\d+\.\d+$")
 EXEMPT_BRANCHES = ("renovate/", "dependabot/")
 EXEMPT_AUTHORS = ("renovate[bot]", "dependabot[bot]")
 MAX_HEADER = 100
+
+
+def check_closes(body: str, task: str | None) -> list[str]:
+    """The body starts with `Closes` lines, and the branch's task is among the issues they close.
+
+    The task may be a local `#n` or a `brunolemosdl/<repo>#n` reference, so a pull request that
+    mirrors an issue of another repository of the organisation can name the issue of record.
+    """
+    # only the run of `Closes` lines at the top counts: prose, quotes, comments and code blocks below it do not
+    block = []
+    for line in body.lstrip().splitlines():
+        if not CLOSES_FIRST.match(line.strip()):
+            break
+        block.append(line.strip())
+    if not block:
+        return ["body: start with `Closes #<issue>` or `Closes brunolemosdl/<repo>#<issue>`"]
+    errs, numbers = [], []
+    for owner, repo, n in CLOSES.findall("\n".join(block)):
+        if owner and owner.lower() != CLOSES_OWNER:
+            errs.append(f"body: closes {owner}/{repo}#{n}, only {CLOSES_OWNER} repositories may be named")
+        else:
+            numbers.append((f"{owner}/{repo}" if owner else "") + f"#{n}")
+    if not errs and task and not any(r.rsplit("#", 1)[1] == task for r in numbers):
+        errs.append(f"body: closes {', '.join(numbers)} but the branch is task-{task}")
+    return errs
 
 
 def check_header(text: str, where: str, task: str | None) -> list[str]:
@@ -169,11 +198,7 @@ def local_main(argv: list[str]) -> int:
     pr = local_pr(branch)
     if pr:
         errs += check_header(pr["title"], "title", task)
-        closes = CLOSES.findall(pr["body"])
-        if not closes:
-            errs.append("body: start with `Closes #<issue>`")
-        elif task and task not in closes:
-            errs.append(f"body: closes #{', #'.join(closes)} but the branch is task-{task}")
+        errs += check_closes(pr["body"], task)
     log = git("log", "--format=%H%x1f%an%x1f%B%x1e", "HEAD", f"^{base}")
     for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
         sha, author, message = rec.split("\x1f", 2)
@@ -223,11 +248,7 @@ def main() -> int:
     if not m:
         errs.append(f"branch '{branch}' is not `<type>/task-<n>/<scope>/<short-description>`")
     errs += check_header(title, "title", task)
-    closes = CLOSES.findall(body)
-    if not closes:
-        errs.append("body: start with `Closes #<issue>`")
-    elif task and task not in closes:
-        errs.append(f"body: closes #{', #'.join(closes)} but the branch is task-{task}")
+    errs += check_closes(body, task)
     log = git("log", "--format=%H%x1f%an%x1f%B%x1e", head, f"^{base}")
     for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
         sha, author, message = rec.split("\x1f", 2)
