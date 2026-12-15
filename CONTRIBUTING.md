@@ -108,29 +108,43 @@ merge; the session then ends its turn: it does not wait for CI. The workflow (Fo
 `.github/workflows/merge.yml` and `scripts/merge.py`, the model for every repository) merges by
 squash, with the title and the number as subject and the hyphen lines of *What* as body, when every
 check on the head commit is green and the pull request carries `ready`, or, for `source:agent`,
-the owner's approving review of that commit. It never merges a draft, and it holds a pull
-request while the base branch is red, as *Red base branch* says. A failed check or a conflict
+the owner's approving review of that commit. It never merges a draft, and never while the base
+branch's own CI is red, except a pull request labelled `revert` (the revert of what broke it) or
+`fix-main` (its fix), unless *Red base branch* lets more through. A failed check or a conflict
 turns `ready` into `needs-fix`: whoever next works on that branch fixes it and labels `ready`
 again.
 
 There is no merge queue (not offered on these plans) and branches need not be up to date to
-merge, so the order is **first green, first merged**. Where the repository has the covered check
-(ADR-94, section 2), the workflow merges only a tree a pull request run already tested: when the
-base moved and the delta reaches what that run covered, it updates the branch instead and keeps
-`ready`. The merge runs no test: the release tag moves to the squash commit and the deploy
-follows within minutes (ADR-94, section 6). The base branch then runs every suite after the
-merges, once for every merge since the last full run, and nightly when none passed in the
-previous 12 hours; these runs sit off the path of any merge and gate only `last-known-green` and
-the red-base rule. Red opens a `type:fix` issue naming the commit to revert. Where the repository
-runs a revert routine (Forja's `infra/runner/revert.py`, on its own server with the App's key,
-never in GitHub's secrets), the revert pull request opens by itself, labelled `revert` and
-`ready`, and merges once green. That routine is code, not an agent (no model, it only reverts
-the commit CI named), so its pull requests carry no `source:agent` and wait for no approval.
+merge, so the order is **first green, first merged**. The base branch runs every suite after each
+merge, a newer merge cancelling the older run so a burst is tested once; green moves the tag
+`last-known-green`, which is what deploys, and red opens a `type:fix` issue naming the commit to
+revert.
 
-**Red base branch** (ADR-94, section 3). Red is the newest finished full run of the base branch
-failed on a test that fails again when replayed; a failure that names no failing test is re-run
-once first and is not red. Red ends when a later full run is green; a run in progress holds
-nothing. While red:
+Where the repository has the covered check (ADR-94, section 2; Forja's forja#1974) and the
+release step with its deploy proof (forja#1970, forja#1971), the merge changes as follows; until
+then the paragraph above holds. The workflow merges only a tree a pull request run already
+tested: when the base moved and the delta reaches what that run covered, it updates the branch
+instead and keeps `ready`. The merge runs no test: the release tag moves to the squash commit
+and the deploy follows within minutes (ADR-94, section 6). The deploy checks a proof for every
+commit in `deployed..release` and fails closed: a full-suite green on it or on a descendant no
+newer than `release`, `forja/covered`, or `forja/break-glass`. The base branch then runs every
+suite after the merges, once for every merge since the last full run, and nightly when none
+passed in the previous 12 hours; these runs sit off the path of any merge and gate only
+`last-known-green` and the red-base rule.
+
+Where the repository runs a revert routine (Forja's `infra/runner/revert.py`, on its own server
+with the App's key, never in GitHub's secrets), the revert pull request opens by itself,
+labelled `revert` and `ready`, and merges once green. That routine is code, not an agent (no
+model, it only reverts the commit CI named), so its pull requests carry no `source:agent` and
+wait for no approval.
+
+**Red base branch** (ADR-94, section 3). Where the merge workflow implements the table below
+(Forja's forja#2023, which also brings the tier and domain computation: `scripts/risk-tier.py`
+and `core/domains.toml` exist only there); until then, and in repositories without a domain map,
+only `revert` and `fix-main` merge while the base is red. Red is the newest finished full run of
+the base branch failed on a test that fails again when replayed; a failure that names no failing
+test is re-run once first and is not red. Red ends when a later full run is green; a run in
+progress holds nothing. While red:
 
 | Pull request | Merges? |
 |---|---|
@@ -142,18 +156,18 @@ nothing. While red:
 | Anything but `revert` and `fix-main`, once red lasts 2 hours | Held; the merge pass comments once on the culprit issue so the orchestrator acts |
 
 Red freezes `last-known-green` but not the release tag: what the table lets through deploys
-forward as usual.
+forward as usual, unless the range still holds a commit without a proof.
 
 **CI by label.** Where the repository has the merge workflow, an intermediate push runs only the
-light jobs (change detection, docs and the policy). The heavy jobs (tests, builds) run when the
-pull request carries `test` or `ready` (or `source:agent`), and always on the base branch. The
-author sets `test` itself once its `## Self-check` is written, so the heavy jobs run beside the
-review (ADR-94, section 4); only `ready` merges. A job `full` closes a run, and the merge
-workflow merges only on its success, so a skipped job never passes for a green one. The policy
-also runs before every push, from the repository's
-`pre-push` hook (`scripts/policy.py --local` of this repository), so it does not fail in CI
-first. A failed check turns into a comment on the pull request with the tail of the failing
-log and the label `needs-fix`: a new, cheap agent fixes it from the brief and that comment,
+light jobs (change detection, docs and the policy). The heavy jobs (tests, builds) run when the pull
+request carries `ready` (or `source:agent`), and always on the base branch. Once the label `test`
+exists (Forja's forja#2026; it is not in `labels.json` yet), they also run with `test`, which the
+author sets itself after its `## Self-check`, so the heavy jobs run beside the review (ADR-94,
+section 4); only `ready` merges. A job `full` closes a run, and the merge workflow merges only on
+its success, so a skipped job never passes for a green one. The policy also runs before every push,
+from the repository's `pre-push` hook (`scripts/policy.py --local` of this repository), so it does
+not fail in CI first. A failed check turns into a comment on the pull request with the tail of the
+failing log and the label `needs-fix`: a new, cheap agent fixes it from the brief and that comment,
 instead of resuming the long session that wrote the change.
 
 A repository without the merge workflow yet: the session waits with one background command per
@@ -194,20 +208,23 @@ can of one domain, instead of one small pull request per task.
 - **A team inside one branch.** A lead (`architect` when the design is open, `builder` otherwise)
   makes the branch and its worktree and owns the domain's shared files (its `__init__.py` and
   `api.py`, the registries' entries, the spec, the state page). Up to two helpers, so at most 3
-  working agents (*Agents*), each in its own worktree on a local branch cut from the wave's
-  branch, with a sub-brief that names `Epic: #<n>` and owns the files of its checklist lines (at
-  most 10, disjoint from every other running agent's). Helpers commit and end: they never push or
-  open a pull request. The lead rebases or cherry-picks each helper's commit, resolves, runs the
-  self-check and pushes. Two sub-tasks that need one file go to the same helper, or one after
-  the other.
-- **What still gets its own small pull request**, merged before the wave that needs it: every
-  tier 2 path; anything in the shared set (the platform code, test fixtures and `conftest.py`,
-  lockfiles, the Dockerfile, migrations, `.github/workflows/` and the merge and test-selection
-  scripts), whose change runs the whole suite in its pull request; a change in another domain;
-  and a docs-only or copy fix, which stays tier 0. A migration goes first as an *expand* pull
-  request; the *contract* that drops, renames or narrows comes after no deployed code reads it,
-  and one that drops or rewrites data needs the owner's yes for that exact action before it
-  merges. A wave that cannot be split from a tier 2 change is tier 2 as a whole.
+  working agents (*Agents*), each in its own worktree on a local branch cut from the wave's branch,
+  with a sub-brief that names `Epic: #<n>` and owns the files of its checklist lines (at most 10,
+  disjoint from every other running agent's). While helpers run, the lead's registered `Owns` is
+  only the shared files (the nested rule of the scope gate). Helpers commit and end: they never push
+  or open a pull request; the gate enforces that and the 10-file limit only from forja#2022
+  (`brunolemosdl/claude-config`#21), until then by the brief. The lead rebases or cherry-picks each
+  helper's commit, resolves, runs the self-check and pushes. Two sub-tasks that need one file go to
+  the same helper, or one after the other.
+- **What still gets its own small pull request**, merged before the wave that needs it: every tier 2
+  path; anything in the shared set of ADR-94, section 1 (the platform code, test fixtures and
+  `conftest.py`, lockfiles, the Dockerfile, migrations, `infra/postgres/`, `metrics/`,
+  `.github/workflows/`, `scripts/merge.py` and the test-selection scripts), whose change runs the
+  whole suite in its pull request; a change in another domain; and a docs-only or copy fix, which
+  stays tier 0. A migration goes first as an *expand* pull request; the *contract* that drops,
+  renames or narrows comes after no deployed code reads it, and one that drops or rewrites data
+  needs the owner's yes for that exact action before it merges. A wave that cannot be split from a
+  tier 2 change is tier 2 as a whole.
 
 ## Agents
 
@@ -239,11 +256,12 @@ Test command: the one command that proves it
 Size: S, M or L (split an L)
 ```
 
-**Limits.** At most 3 working agents at once, and 1 reviewer at once, or up to 3 for the
-per-commit pass of a wave (*Review*); one worktree each, nesting depth 2. A scope gate (a hook of `claude-config`) refuses an agent whose prompt lacks Issue, Goal,
-Owns, Out of scope, Done when or Risk tier, whose `Owns` overlaps a running agent's, or that
-would be the 4th working agent. The main session orchestrates: it opens issues and briefs,
-starts agents, reads their reports, and starts a new session per theme.
+**Limits.** At most 3 working agents at once, and 1 reviewer at once, or up to 3 for the per-commit
+pass of a wave (*Review*); one worktree each, nesting depth 2. A scope gate (a hook of
+`claude-config`) refuses an agent whose prompt lacks Issue, Goal, Owns, Out of scope, Done when or
+Risk tier, whose `Owns` overlaps a running agent's, or that would be the 4th working agent. The main
+session orchestrates: it opens issues and briefs, starts agents, reads their reports, and starts a
+new session per theme.
 
 **Review by risk tier**, set by the changed paths (an agent may raise the tier, never lower it):
 
@@ -301,7 +319,8 @@ session and merged by the merge workflow:
 
 1. Self-check: the author fills the pull request's `## Self-check` (below).
 2. Label `test`: the author sets it after its self-check; the heavy jobs start and run beside
-   the review (*Pull requests*, *CI by label*).
+   the review (*Pull requests*, *CI by label*). Until forja#2026 adds the label, the heavy jobs
+   start with `ready`.
 3. Review the diff as its risk tier asks (*Agents*): tier 0 the checks only, tier 1 a
    `reviewer` in a fresh context (the handbook's `quality-review` skill), tier 2 a
    `reviewer-high` with the security checklist (`security-audit` for login, money, admin,
@@ -311,8 +330,9 @@ session and merged by the merge workflow:
 5. Label it `ready`: the orchestrator at tiers 1 and 2 once the review approves, the author at
    tier 0. The merge workflow merges it when every check passes, at the tested commit
    (*Pull requests*). Never bypass a protection; force-push only as *Pull requests* allows.
-6. Deploy follows the merge; the full suite runs after it (*Pull requests*). The next session
-   checks the deploy and tells the owner what went in.
+6. Where implemented (forja#1970, forja#1971): the deploy follows the merge and the full suite
+   runs after it (*Pull requests*). The next session checks the deploy and tells the owner what
+   went in.
 
 **The self-check** (ADR-94, section 5) comes first, in the pull request's `## Self-check`: each
 checklist item with the commit that does it; the test command and its counts; lint and types of
