@@ -9,6 +9,7 @@ never in the shell history and never written in clear on this computer.
     secret set <file> <NAME>              type a value (a hidden prompt)
     secret set <file> <NAME_B64> --multiline   paste several lines (a .pem); stored as base64
     secret unset <file> <NAME>            remove one value
+    secret rename <file> <OLD> <NEW>      move a value to a new name, inside the encrypted file
     secret list <file> ...                names only, and whether each is set
     secret check                          every secrets/*.env of the repository decrypts
     secret pull <host> <path> <file>      encrypt on the server a file it generates; only the
@@ -131,6 +132,41 @@ def unset_value(root: str, file: str, name: str) -> None:
     print(f"{name} removed from {path}")
 
 
+def rename_value(root: str, file: str, old: str, new: str) -> None:
+    """Moves the value of OLD to NEW inside the encrypted file; the value only lives in this process.
+
+    It is read from sops' decrypted output (a pipe) and goes back through `sops set --value-stdin`,
+    so it is never an argument, never printed and never written in clear. If the second step fails
+    the file is put back as it was (the ciphertext copy is safe to hold), so a refusal or a failure
+    changes nothing. Run it the other way (`rename <file> NEW OLD`) to undo it.
+    """
+    path = target(root, file)
+    if not NAME.match(old) or not NAME.match(new):
+        fail("the names are UPPER_SNAKE_CASE")
+    if old == new:
+        fail("the old and the new name are the same; nothing changed")
+    full = os.path.join(root, path)
+    if not os.path.exists(full):
+        fail(f"{path} does not exist")
+    values = json.loads(sops(root, "decrypt", "--input-type", "dotenv", "--output-type", "json", path))
+    if old not in values:
+        fail(f"{old} is not in {path}; nothing changed")
+    if new in values:
+        fail(f"{new} is already in {path}; nothing changed")
+    value = values[old]
+    del values
+    with open(full, "rb") as f:
+        before = f.read()
+    try:
+        sops(root, *DOTENV, "set", "--value-stdin", path, f'["{new}"]', data=json.dumps(value).encode())
+        sops(root, *DOTENV, "unset", path, f'["{old}"]')
+    except SystemExit:
+        with open(full, "wb") as f:
+            f.write(before)
+        raise
+    print(f"{old} renamed to {new} in {path} (encrypted)")
+
+
 def list_names(root: str, files: list[str]) -> None:
     for file in files:
         path = target(root, file)
@@ -187,6 +223,10 @@ def main() -> None:
     drop = commands.add_parser("unset", help="remove a value")
     drop.add_argument("file")
     drop.add_argument("name")
+    move = commands.add_parser("rename", help="move a value to a new name")
+    move.add_argument("file")
+    move.add_argument("old")
+    move.add_argument("new")
     show = commands.add_parser("list", help="names only")
     show.add_argument("files", nargs="+")
     commands.add_parser("check", help="every secret file decrypts")
@@ -200,6 +240,8 @@ def main() -> None:
         set_value(root, args.file, args.name, args.multiline)
     elif args.command == "unset":
         unset_value(root, args.file, args.name)
+    elif args.command == "rename":
+        rename_value(root, args.file, args.old, args.new)
     elif args.command == "list":
         list_names(root, args.files)
     elif args.command == "check":

@@ -43,10 +43,19 @@ Run it inside the repository, from WSL. It needs `sops` and Bruno's age key; the
 secret set <file> <NAME>                     # a hidden prompt; creates the file if it is new
 secret set <file> <NAME_B64> --multiline     # a .pem or anything with several lines, as base64
 secret unset <file> <NAME>
+secret rename <file> <OLD> <NEW>             # move a value to a new name, inside the file
 secret list <file> ...                       # names, and whether each is set
 secret check                                 # every secrets/*.env of the repository decrypts
 secret pull <host> <path on the server> <file>   # encrypt there what the server generated
 ```
+
+`secret rename` is for a name that changes while the value does not (a rename of settings). It
+reads the value from `sops decrypt` (a pipe) into the memory of the tool and hands it to
+`sops set --value-stdin` under `NEW`, then removes `OLD`: the value is never printed, never an
+argument, never logged and never in a clear file. It refuses, and changes nothing, when `OLD` is not
+in the file, when `NEW` already is, or when the two names are the same; if removing `OLD` fails, the
+file is put back as it was. It undoes itself: `secret rename <file> <NEW> <OLD>`. `NEW` goes to the
+end of the file; the value is only decrypted here, so it needs Bruno's age key, like `secret list`.
 
 Then commit the file (one commit per change, `chore(<scope>): [TASK-n] ...`), open the pull request
 and deploy as the repository says. The value never shows in the diff: only the ciphertext changes.
