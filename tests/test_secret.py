@@ -120,7 +120,9 @@ class RenameWithSops(unittest.TestCase):
         self.argv_log = base / "argv.log"
         real = shutil.which("sops")
         shim = self.bin / "sops"
-        shim.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{self.argv_log}"\nexec "{real}" "$@"\n')
+        # SHIM_FAIL_UNSET makes every `sops unset` fail: "loud" with a message, "silent" with none
+        fail = 'case "$*" in *" unset "*) [ "$SHIM_FAIL_UNSET" = loud ] && echo boom >&2; [ -n "$SHIM_FAIL_UNSET" ] && exit 1;; esac'
+        shim.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{self.argv_log}"\n{fail}\nexec "{real}" "$@"\n')
         shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
         self.env = {
             **os.environ,
@@ -193,6 +195,32 @@ class RenameWithSops(unittest.TestCase):
             self.assertEqual(refused.returncode, 1)
             self.assertIn("nothing changed", refused.stderr)
             self.assertEqual(self.file.read_bytes(), raw)
+
+    def test_a_failing_removal_leaves_the_file_as_it_was_and_the_value_unseen(self):
+        raw = self.file.read_bytes()
+        for mode in ("loud", "silent"):
+            self.env["SHIM_FAIL_UNSET"] = mode
+            failed = self.secret("rename", "secrets/x.env", "OLD_NAME", "NEW_NAME")
+            self.assertEqual(failed.returncode, 1, mode)
+            self.assertEqual(self.file.read_bytes(), raw, mode)
+            for text in (failed.stdout, failed.stderr, self.argv_log.read_text()):
+                self.assertNotIn(VALUE, text)
+                self.assertNotIn(json.dumps(VALUE), text)
+        self.assertNotIn("Traceback", failed.stderr)
+
+    def test_it_refuses_a_symbolic_link_to_the_file_or_to_its_folder(self):
+        outside = pathlib.Path(self.dir.name) / "outside"
+        (outside / "secrets").mkdir(parents=True)
+        elsewhere = outside / "secrets" / "x.env"
+        elsewhere.write_bytes(self.file.read_bytes())
+        (self.repo / "secrets" / "link.env").symlink_to(elsewhere)
+        (self.repo / "linked").symlink_to(outside)
+        raw = elsewhere.read_bytes()
+        for given in ("secrets/link.env", "linked/secrets/x.env"):
+            refused = self.secret("rename", given, "OLD_NAME", "NEW_NAME")
+            self.assertEqual(refused.returncode, 1, given)
+            self.assertIn("symbolic link", refused.stderr)
+            self.assertEqual(elsewhere.read_bytes(), raw)
 
     def test_the_value_never_reaches_output_arguments_or_a_clear_file(self):
         done = self.secret("rename", "secrets/x.env", "OLD_NAME", "NEW_NAME")

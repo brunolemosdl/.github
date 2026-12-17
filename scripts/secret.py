@@ -54,6 +54,15 @@ def target(root: str, file: str) -> str:
     path = os.path.relpath(os.path.abspath(file), root)
     if path.startswith("..") or not SECRET_PATH.search(path):
         fail(f"{file}: a secret file is a .env inside a secrets/ folder of this repository")
+    # a link in the path (the file or any folder above it) could send the write outside the repository
+    walked = root
+    for part in path.split(os.sep):
+        walked = os.path.join(walked, part)
+        if os.path.islink(walked):
+            fail(f"{file}: {os.path.relpath(walked, root)} is a symbolic link; use the real path")
+    inside = os.path.commonpath([os.path.realpath(root), os.path.realpath(os.path.join(root, path))])
+    if inside != os.path.realpath(root):
+        fail(f"{file}: it resolves outside this repository")
     if not os.path.exists(os.path.join(root, ".sops.yaml")):
         fail("this repository has no .sops.yaml (SECRETS.md, 'A new repository')")
     return path
@@ -63,7 +72,8 @@ def sops(root: str, *args: str, data: bytes | None = None) -> bytes:
     run = subprocess.run(["sops", *args], cwd=root, input=data, capture_output=True)
     if run.returncode:
         # sops never puts a value in its errors; keep only the last lines
-        fail("sops: " + run.stderr.decode(errors="replace").strip().splitlines()[-1][:300])
+        lines = run.stderr.decode(errors="replace").strip().splitlines()
+        fail("sops: " + (lines[-1][:300] if lines else f"exit {run.returncode}"))
     return run.stdout
 
 
@@ -136,9 +146,9 @@ def rename_value(root: str, file: str, old: str, new: str) -> None:
     """Moves the value of OLD to NEW inside the encrypted file; the value only lives in this process.
 
     It is read from sops' decrypted output (a pipe) and goes back through `sops set --value-stdin`,
-    so it is never an argument, never printed and never written in clear. If the second step fails
-    the file is put back as it was (the ciphertext copy is safe to hold), so a refusal or a failure
-    changes nothing. Run it the other way (`rename <file> NEW OLD`) to undo it.
+    so it is never an argument, never printed and never written in clear. If a step fails, or Ctrl-C
+    comes between them, the file is put back as it was (the ciphertext copy is safe to hold), so a
+    refusal or a failure changes nothing. Run it the other way (`rename <file> NEW OLD`) to undo it.
     """
     path = target(root, file)
     if not NAME.match(old) or not NAME.match(new):
@@ -160,7 +170,7 @@ def rename_value(root: str, file: str, old: str, new: str) -> None:
     try:
         sops(root, *DOTENV, "set", "--value-stdin", path, f'["{new}"]', data=json.dumps(value).encode())
         sops(root, *DOTENV, "unset", path, f'["{old}"]')
-    except SystemExit:
+    except BaseException:  # any failure and Ctrl-C too: the file never keeps both names
         with open(full, "wb") as f:
             f.write(before)
         raise

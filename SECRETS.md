@@ -53,9 +53,13 @@ secret pull <host> <path on the server> <file>   # encrypt there what the server
 reads the value from `sops decrypt` (a pipe) into the memory of the tool and hands it to
 `sops set --value-stdin` under `NEW`, then removes `OLD`: the value is never printed, never an
 argument, never logged and never in a clear file. It refuses, and changes nothing, when `OLD` is not
-in the file, when `NEW` already is, or when the two names are the same; if removing `OLD` fails, the
-file is put back as it was. It undoes itself: `secret rename <file> <NEW> <OLD>`. `NEW` goes to the
-end of the file; the value is only decrypted here, so it needs Bruno's age key, like `secret list`.
+in the file, when `NEW` already is, when the two names are the same, or when the file or a folder
+above it is a symbolic link. If a step fails, or Ctrl-C comes between the two writes, the file is
+put back as it was. If the process is killed between them (no chance to put it back), the file has
+both names: run `secret unset <file> <NEW>`, or `git checkout -- <file>`, and start again.
+Running it the other way (`secret rename <file> <NEW> <OLD>`) gives back the same names and the
+same values, not the same bytes: `NEW` goes to the end of the file and the ciphertext changes. It
+decrypts, so it needs Bruno's age key, like `secret list`.
 
 Then commit the file (one commit per change, `chore(<scope>): [TASK-n] ...`), open the pull request
 and deploy as the repository says. The value never shows in the diff: only the ciphertext changes.
