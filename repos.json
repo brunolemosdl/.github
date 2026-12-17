@@ -32,6 +32,15 @@
       "owner_review": false
     },
     {
+      "repo": "brunolemosdl/platform",
+      "profile": "standard",
+      "checks": [
+        "python",
+        "shell",
+        "data"
+      ]
+    },
+    {
       "repo": "brunolemosdl/level-description-language",
       "profile": "standard",
       "checks": []
