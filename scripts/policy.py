@@ -5,6 +5,11 @@ Run by the reusable workflow `.github/workflows/policy.yml` inside the checked-o
 repository, with the pull request event in GITHUB_EVENT_PATH. Prints every problem
 found and exits 1 if there is any. Standard library only.
 
+It also keeps decided ADRs immutable (ENGINEERING.md, section 6): a file `docs/adr/<NNNN>-<slug>.md`
+whose status at the merge base is anything but Proposed or Draft may change only its Status and
+Superseded by lines, may not go back to Proposed or Draft, and is never deleted or renamed. A change
+of what it says is a new ADR that supersedes it.
+
 `policy.py --local [--base <ref>]` runs the same check before a push, from the work branch:
 the branch name, its commits and the lines it adds against `origin/main` (or `--base`), and,
 when the branch already has a pull request (`gh pr view`, skipped when `gh` is missing or
@@ -14,6 +19,7 @@ in CI first.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -51,6 +57,9 @@ EXEMPT_AUTHORS = ("renovate[bot]", "dependabot[bot]")
 # made with the App's token). Only that merge passes for them, see `check_commit`.
 MERGE_APPS = ("forja-merge[bot]",)
 MAX_HEADER = 100
+ADR_PATH = re.compile(r"(?:^|/)docs/adr/\d{4}-[^/]+\.md$")
+ADR_FIELD = re.compile(r"^\s*(?:\|\s*|[-*]\s+)?(?:\*\*)?(status|superseded by)(?:\*\*)?\s*(?:\||:)\s*(.*)$", re.I)
+OPEN_STATUS = re.compile(r"^(?:proposed|draft)\b", re.I)
 
 
 def check_closes(body: str, task: str | None) -> list[str]:
@@ -167,6 +176,51 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
+def adr_status(text: str) -> str | None:
+    """The value of an ADR's Status field (a `| Status | ... |` row or a `Status: ...` line), or None."""
+    for line in text.splitlines():
+        m = ADR_FIELD.match(line)
+        if m and m[1].lower() == "status":
+            return m[2].strip().strip("|").strip()
+    return None
+
+
+def check_adr(path: str, before: str, after: str | None) -> list[str]:
+    """What a pull request may do to one ADR: anything while it is Proposed or Draft; once decided,
+    change only its Status and Superseded by lines (blank lines aside), never back to an open status."""
+    status = adr_status(before)
+    if status is None or OPEN_STATUS.match(status):
+        return []
+    if after is None:
+        return [f"{path}: a decided ADR ({status[:30]}) is never deleted or renamed; supersede it with a new ADR"]
+    errs = []
+    new_status = adr_status(after)
+    if new_status is not None and OPEN_STATUS.match(new_status):
+        errs.append(f"{path}: a decided ADR does not go back to '{new_status[:30]}'")
+    for line in difflib.ndiff(before.splitlines(), after.splitlines()):
+        if line[:2] in ("- ", "+ ") and line[2:].strip() and not ADR_FIELD.match(line[2:]):
+            errs.append(
+                f"{path}: a decided ADR changes only its Status and Superseded by lines "
+                f"(got '{line[2:].strip()[:50]}'); write a new ADR that supersedes it"
+            )
+            break
+    return errs
+
+
+def check_adrs(base: str, head: str) -> list[str]:
+    """`check_adr` for every ADR that `head` modifies, deletes or renames since its merge base with `base`."""
+    since = git("merge-base", base, head).strip()
+    errs: list[str] = []
+    for line in git("diff", "--name-status", "--no-renames", since, head).splitlines():
+        change, _, path = line.partition("\t")
+        if change == "A" or not ADR_PATH.search(path):
+            continue
+        before = git("show", f"{since}:{path}")
+        after = None if change == "D" else git("show", f"{head}:{path}")
+        errs += check_adr(path, before, after)
+    return errs
+
+
 def check_release_flow(branch: str, target: str, title: str) -> tuple[str, list[str]]:
     """Where a pull request may go in an app. Returns its kind ("work", "prepare", "promote",
     "back-merge" or "hotfix") and the problems found."""
@@ -220,6 +274,7 @@ def local_main(argv: list[str]) -> int:
         errs += check_closes(pr["body"], task)
     errs += check_commits("HEAD", base, owner)
     errs += check_added(git("diff", "--unified=0", f"{base}...HEAD"))
+    errs += check_adrs(base, "HEAD")
     for e in errs:
         print(f"policy: {e}", file=sys.stderr)
     print(f"policy: {len(errs)} problem(s), fix them before the push" if errs else "policy: the branch follows the standard")
@@ -267,6 +322,7 @@ def main() -> int:
     errs += check_closes(body, task)
     errs += check_commits(head, base, owner)
     errs += check_added(git("diff", "--unified=0", f"{base}...{head}"))
+    errs += check_adrs(base, head)
     for e in errs:
         print(f"::error::{e}")
     print(f"{len(errs)} problem(s)" if errs else "the pull request follows the standard")
