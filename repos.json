@@ -1,5 +1,5 @@
 {
-  "_comment": "Repositories under the engineering standard. profile: standard (issues, pull requests, CODEOWNERS review), app (standard plus the staging branch and releases, Tenebris Forge handbook quality/release.md) or vault (direct pushes; only force push and deletion blocked). checks: required status checks besides the standard's policy. owner_review: true makes CODEOWNERS review required again (default false: only an autonomous agent's pull requests wait for the owner, CONTRIBUTING.md, Review); checks always apply.",
+  "_comment": "Repositories under the engineering standard. profile: standard (issues, pull requests, CODEOWNERS review), app (standard plus the staging branch and releases, Tenebris Forge handbook quality/release.md) or vault (direct pushes; only force push and deletion blocked). checks: required status checks besides the standard's policy. owner_review: true makes CODEOWNERS review required again (default false: only an autonomous agent's pull requests wait for the owner, CONTRIBUTING.md, Review); checks always apply. versions: deploy publishes a version after each successful deploy (CONTRIBUTING.md, Versions) and adds the tag ruleset versions.",
   "repos": [
     {
       "repo": "brunolemosdl/.github",
@@ -29,7 +29,8 @@
         "whatsapp",
         "docs"
       ],
-      "owner_review": false
+      "owner_review": false,
+      "versions": "deploy"
     },
     {
       "repo": "brunolemosdl/platform",
@@ -101,7 +102,8 @@
       "checks": [
         "checks"
       ],
-      "owner_review": false
+      "owner_review": false,
+      "versions": "deploy"
     },
     {
       "repo": "tenebris-forge/.github",
