@@ -3,7 +3,7 @@
 How work is done in every repository of `brunolemosdl` and `tenebris-forge`. Agents
 (`forja-agent[bot]`) and people follow the same rules. The checks in
 [`policy.yml`](.github/workflows/policy.yml) enforce what can be enforced. What the work looks
-like (language, layout and naming, code style, README, changelog, docs, specs, tests, review
+like (language, layout and naming, code style, README, versions, docs, specs, tests, review
 flow, AI budget, cost) is in [`ENGINEERING.md`](ENGINEERING.md).
 
 ## Work starts from an issue
@@ -88,8 +88,8 @@ branch's `task-<n>` must match one of them. Before opening it, the author runs t
 ([`ENGINEERING.md`](ENGINEERING.md), section 8) and writes its `## Self-check`; the review its
 risk tier asks for follows, in the order of *Review*, and the author answers every finding in at
 most two fix loops. A new feature carries its spec (`docs/specs/`,
-[`ENGINEERING.md`](ENGINEERING.md), section 7). A pull request does not edit `CHANGELOG.md`: the
-release writes it from the merged titles (section 5).
+[`ENGINEERING.md`](ENGINEERING.md), section 7). There is no changelog file: the title is the line
+the notes of the next version carry (*Versions*).
 
 **One task, one branch, one pull request**; for a domain, one wave per pull request (*Domain
 waves*). A pull request is fixed in place, never closed and opened again:
@@ -192,7 +192,7 @@ Decided in ADR-94 (`docs/adr/0094-domain-waves-and-a-merge-that-trusts-the-teste
 (Forja's `core/domains.toml`), the work is a few large pull requests, each solving as much as it
 can of one domain, instead of one small pull request per task.
 
-- **A wave** is one goal in one domain: its folders, its spec, its state page and its app
+- **A wave** is one goal in one domain: its folders, its spec, its card and its app
   screens.
 - **The epic issue** holds the brief at the wave's level (`Owns` may name the domain's folders)
   and a `## Wave` checklist, one line per sub-task:
@@ -211,7 +211,7 @@ can of one domain, instead of one small pull request per task.
   base branch.
 - **A team inside one branch.** A lead (`architect` when the design is open, `builder` otherwise)
   makes the branch and its worktree and owns the domain's shared files (its `__init__.py` and
-  `api.py`, the registries' entries, the spec, the state page). Up to two helpers, so at most 3
+  `api.py`, the registries' entries, the spec, the card). Up to two helpers, so at most 3
   working agents (*Agents*), each in its own worktree on a local branch cut from the wave's branch,
   with a sub-brief that names `Epic: #<n>` and owns the files of its checklist lines (at most 10,
   disjoint from every other running agent's). While helpers run, the lead's registered `Owns` is
@@ -299,8 +299,9 @@ agent needs:
   other sessions use the main checkout. It removes its worktree without asking once the pull
   request is merged, it is clean and no process uses it (`git worktree remove`, never `--force`),
   and says so in one line (owner, 2026-12-03); any other worktree needs his yes.
-- **State and changelog.** The pull request updates the state of the area it changes (current
-  state only, ADR-73) and the feature's spec; it never edits `CHANGELOG.md`.
+- **Cards and versions.** The pull request updates the card of the domain it changes (current
+  state only, [`ENGINEERING.md`](ENGINEERING.md), section 6) and the feature's spec. Forja has no
+  changelog file; its versions follow the deploy (ADR-100, *Versions*).
 - **Session end.** Tell the owner, in 3 to 5 lines, what he should record or decide.
 
 ## Web pages
@@ -348,7 +349,7 @@ section, not the repository's documents.
 its own reviewer of that commit's tier, up to three at once; each reads the brief's line for
 that item, the commit's diff and the self-check. Then one integration pass, by a reviewer of the
 pull request's tier, reads the whole diff for what crosses commits (names, contracts, duplicated
-code, the state page and the spec) without repeating the per-commit findings. Two clean
+code, the card and the spec) without repeating the per-commit findings. Two clean
 per-commit reviews do not replace the integration pass, and the reviewer checks each ticked line
 against its commit.
 
@@ -375,27 +376,61 @@ Every server keeps its secrets one way, in [`SECRETS.md`](SECRETS.md): SOPS file
 repository that deploys them, set with `secret` at a hidden prompt, decrypted only by the
 deploy. Never a secret in a commit, a log, an issue, a pull request or a chat.
 
-## Tags
+## Versions
 
-A repository starts tagging only when its owner declares the first version done
-(`v1.0.0`, annotated). From then on, semantic versions follow the merged commits.
+Decided by the owner on 2026-12-17 and 2026-12-18 (forja#2128; Forja's ADR-100). A repository
+that deploys publishes a version after each **successful deploy**, never at the merge: a merge
+that never reaches production publishes nothing, and a rolled-back deploy writes no success, so
+it publishes nothing either.
+
+- **The trigger** is the repository's own signal of a deploy that succeeded (Forja: the commit
+  status `forja/deployed` turning `success`, written by its pull deploy after the smoke check and
+  the watch, only by its App). Its caller workflow passes the deployed commit to the reusable
+  [`version.yml`](.github/workflows/version.yml), which runs
+  [`scripts/version.py`](scripts/version.py) of this repository. A `workflow_dispatch` with the
+  commit and `dry_run`, allowed to the owner only, is the manual way.
+- **The number** is SemVer from the Conventional Commit subjects of the squash merges since the
+  newest tag `vX.Y.Z` reachable from the deployed commit, on the deploying branch's first-parent
+  history: `feat` minor; `fix`, `perf` and `revert` patch; breaking (`!` or a `BREAKING CHANGE:`
+  line) major from `1.0.0` on and minor before it. `refactor`, `build`, `ci`, `test`, `style`,
+  `docs` and `chore` publish nothing (a breaking one is still listed in the next notes).
+  Renovate's titles follow the same rule, so `fix(deps)` of a runtime dependency is a patch and
+  `chore(deps)` publishes nothing. One deploy that covers a burst of merges is one version.
+- **The first version** is `v0.1.0`, at the first successful deploy after the repository adopts
+  this; earlier history stays in Git. Versions stay `0.x` while the committed `version.toml` says
+  `stable = false` (or the file is absent); the pull request that sets `stable = true` is reviewed
+  with the code, and the version after its deploy is `v1.0.0`.
+- **The notes** are the GitHub release: the titles by section (Added, Changed, Removed, Fixed,
+  Security), each with its pull request number, and the compare link from the last version. No
+  `CHANGELOG.md` is committed.
+- **Safe by construction.** One run at a time per repository, and a running publication is never
+  cancelled. GitHub keeps one pending run per group, so a newer deploy's run replaces an older
+  pending one, which loses nothing: its version covers every commit since the last tag. A dry
+  run has its own group and never replaces a pending publication. A commit a version tag already
+  holds, or one off the deploying branch's first-parent history, publishes nothing; the token is the job's own `GITHUB_TOKEN` with `contents: write`, no App key and no
+  secret. Tags `v*` are never moved or deleted: the ruleset `versions`, added by
+  [`scripts/apply.py`](scripts/apply.py) to each repository with `"versions": "deploy"` in
+  [`repos.json`](repos.json).
+
+A repository that deploys nothing (research, this standard, the configuration repositories)
+publishes no versions and keeps no changelog.
 
 ## Apps: staging and releases
 
 Repositories with the `app` profile in [`repos.json`](repos.json) (the Tenebris Forge
-products) follow the release flow of the Tenebris Forge handbook (`quality/release.md`):
+products) keep the `staging` branch of the Tenebris Forge handbook (`quality/release.md`):
 
 - Work branches start from `staging` and their pull requests target `staging` (squash);
   `staging` deploys to the staging environment by itself.
-- A release is prepared by `scripts/release.sh` of the app: the pull request
-  `chore(release): vX.Y.Z` into `staging` (version and `CHANGELOG.md`), then the promotion
-  pull request `chore(release): vX.Y.Z` from `staging` into `main` (merge commit), opened when
-  the owner asks for a release.
-- Merging into `main` tags `vX.Y.Z` and publishes the GitHub Release; production deploys the
-  tag. Versions start at `v0.1.0`; `v1.0.0` is the launch, declared by the owner.
 - `main` takes pull requests only from `staging`, or from a `fix/` branch for a hotfix, which
-  is merged back into `staging` after its release (`chore(release): merge vX.Y.Z back into
-  staging`). The policy check enforces this when the caller passes `release_flow: true`.
+  is merged back into `staging` afterwards. The policy check enforces this when the caller
+  passes `release_flow: true`.
+- **Versions follow the production deploy** (*Versions*; the owner, 2026-12-17, forja#2128 Q7):
+  the version workflow runs on the app's signal of a successful production deploy, with
+  `branch` set to the branch production deploys from. `v1.0.0` is the launch, declared by the
+  owner through `version.toml`. Until the app's own pull request moves it there (forja#2128, T6),
+  its release pull requests (`chore(release): vX.Y.Z`, `scripts/release.sh`) and its
+  `CHANGELOG.md` stay as the handbook describes.
 
 ## Exceptions
 

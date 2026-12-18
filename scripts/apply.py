@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Apply the engineering standard to repositories: merge settings, labels and the ruleset
 that protects the default branch (profile `app`: the `staging` branch, rulesets on `main`,
-`staging` and the version tags, as in the Tenebris Forge handbook's `quality/release.md`). Runs with the owner's own `gh` login (admin), never
-with the agent's App.
+`staging` and the version tags, as in the Tenebris Forge handbook's `quality/release.md`), and the
+ruleset `versions` that keeps the tags `v*` from being moved or deleted in a repository with
+`"versions": "deploy"` (CONTRIBUTING.md, Versions). Runs with the owner's own `gh` login (admin),
+never with the agent's App.
 
     python3 scripts/apply.py brunolemosdl/forja            # show what would change
     python3 scripts/apply.py brunolemosdl/forja --apply    # change it
@@ -23,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RULESET = "main"
+VERSIONS = "versions"
 CALLER = ".github/workflows/standard.yml"
 POLICY_CHECK = "policy / check"
 ADMIN_ROLE = 5  # repository role "admin": may merge a pull request without the rules, never push
@@ -91,10 +94,15 @@ def app_rulesets(checks: list[str], owner_review: bool) -> list[dict]:
     return [
         branch("main", [pr(0, False, ["merge"])]),
         branch("staging", [pr(0, owner_review, ["squash", "merge"])]),
-        {"name": "versions", "target": "tag", "enforcement": "active", "bypass_actors": [],
-         "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
-         "rules": [{"type": "deletion"}, {"type": "update"}]},
+        versions_ruleset(),
     ]
+
+
+def versions_ruleset() -> dict:
+    """Version tags are created by the version workflow and never moved or deleted, by anyone."""
+    return {"name": VERSIONS, "target": "tag", "enforcement": "active", "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+            "rules": [{"type": "deletion"}, {"type": "update"}]}
 
 
 def apply_app(entry: dict, labels: list[dict], do: bool) -> list[str]:
@@ -172,9 +180,25 @@ def apply(entry: dict, labels: list[dict], do: bool) -> list[str]:
             done.append(f"ruleset ~ {RULESET} ({profile}, checks: {want_checks(want) or 'none yet'})")
             if do:
                 gh("PUT", f"repos/{repo}/rulesets/{current['id']}", want)
+    if entry.get("versions") == "deploy":
+        done += sync_ruleset(repo, versions_ruleset(), do)
     if profile == "standard" and not has_caller:
         done.append(f"note: no {CALLER} yet, so the policy check is not required")
     return done
+
+
+def sync_ruleset(repo: str, want: dict, do: bool) -> list[str]:
+    """Create `want` or bring the ruleset of its name in line with it; what changed, as lines."""
+    current = next((r for r in gh("GET", f"repos/{repo}/rulesets") if r["name"] == want["name"]), None)
+    if current is None:
+        if do:
+            gh("POST", f"repos/{repo}/rulesets", want)
+        return [f"ruleset + {want['name']}"]
+    if norm(gh("GET", f"repos/{repo}/rulesets/{current['id']}")) != norm(want):
+        if do:
+            gh("PUT", f"repos/{repo}/rulesets/{current['id']}", want)
+        return [f"ruleset ~ {want['name']}"]
+    return []
 
 
 def want_checks(rs: dict) -> list[str]:
@@ -183,13 +207,17 @@ def want_checks(rs: dict) -> list[str]:
 
 
 def norm(rs: dict) -> str:
+    """What makes two rulesets the same for the standard: rules, bypass, enforcement, target and refs."""
     rules = sorted(({"type": r["type"], "parameters": {k: v for k, v in (r.get("parameters") or {}).items()
                                                          if k in ("required_approving_review_count", "dismiss_stale_reviews_on_push",
                                                                   "require_code_owner_review", "required_review_thread_resolution",
                                                                   "allowed_merge_methods", "required_status_checks")}}
                     for r in rs.get("rules", [])), key=lambda r: r["type"])
     bypass = sorted((b["actor_id"], b["actor_type"], b["bypass_mode"]) for b in rs.get("bypass_actors") or [])
-    return json.dumps({"rules": rules, "bypass": bypass, "enf": rs.get("enforcement")}, sort_keys=True)
+    ref = (rs.get("conditions") or {}).get("ref_name") or {}
+    refs = {k: sorted(ref.get(k) or []) for k in ("include", "exclude")}
+    return json.dumps({"rules": rules, "bypass": bypass, "enf": rs.get("enforcement"),
+                       "target": rs.get("target"), "refs": refs}, sort_keys=True)
 
 
 def main() -> int:

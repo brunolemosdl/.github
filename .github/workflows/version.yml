@@ -1,0 +1,89 @@
+# Reusable publication of a version after a successful deploy (CONTRIBUTING.md, Versions). A repository
+# that deploys calls it from its own trigger of a deploy that succeeded, and passes the deployed commit:
+#
+#   on:
+#     status:
+#     workflow_dispatch:
+#       inputs:
+#         sha: {description: Deployed commit (40 hex), required: true, type: string}
+#         dry_run: {description: Print the version and its notes only, type: boolean, default: true}
+#   permissions: {contents: read}
+#   jobs:
+#     version:
+#       if: >-
+#         (github.event_name == 'workflow_dispatch' && github.actor == 'brunolemosdl') ||
+#         (github.event.context == '<repo>/deployed' && github.event.state == 'success' &&
+#         github.event.sender.login == '<the deploy App>[bot]')
+#       permissions: {contents: write}
+#       uses: brunolemosdl/.github/.github/workflows/version.yml@main
+#       with:
+#         sha: ${{ inputs.sha || github.event.sha }}
+#         dry_run: ${{ inputs.dry_run || false }}
+#
+# It tags the commit with the next version from the Conventional Commits since the last tag and
+# publishes a GitHub release with its notes (scripts/version.py of this repository). The commit must be
+# on the first-parent history of `branch`; a commit a tag already holds and a range of silent types
+# publish nothing. Runs one at a time per repository and never cancels a running publication. GitHub
+# keeps at most one pending run per group: a newer deploy's run replaces an older pending one, which
+# loses nothing, since its version covers every commit since the last tag; a dry run has its own
+# group, so it never replaces a pending publication. The token is the job's own GITHUB_TOKEN with
+# contents: write; no secret.
+name: version
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: The deployed commit, 40 hexadecimal characters
+        type: string
+        required: true
+      branch:
+        description: The branch that deploys; the commit must be on its first-parent history
+        type: string
+        default: main
+      dry_run:
+        description: Print the version and its notes, create nothing
+        type: boolean
+        default: false
+      runner:
+        description: Label of the runner that runs the job (a self-hosted one of the caller)
+        type: string
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    concurrency:
+      group: version-${{ github.repository }}${{ inputs.dry_run && '-dry' || '' }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository with its tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Check out the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: brunolemosdl/.github
+          path: .standard
+          persist-credentials: false
+      - name: Tag and publish the version of the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          BRANCH: ${{ inputs.branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=(publish --rev "$SHA" --main "origin/$BRANCH")
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python3 .standard/scripts/version.py "${args[@]}"

@@ -108,6 +108,69 @@ class Policy(unittest.TestCase):
         self.assertFalse(policy.RELEASE.match("chore(release): v01.0.0"))
 
 
+ADR = """# ADR-7: Keep one database
+
+| Field | Value |
+| --- | --- |
+| Status | {status} |
+| Date | 2026-12-01 |
+
+## Decision
+
+One Postgres for everything.
+"""
+
+
+class Adr(unittest.TestCase):
+    """Decided ADRs are immutable: only Status and Superseded by change (ENGINEERING.md, section 6)."""
+
+    path = "docs/adr/0007-keep-one-database.md"
+
+    def test_a_proposed_adr_may_change_freely(self):
+        for status in ("Proposed", "Draft (Bruno to decide)"):
+            before = ADR.format(status=status)
+            self.assertEqual(policy.check_adr(self.path, before, before.replace("One Postgres", "Two")), [])
+            self.assertEqual(policy.check_adr(self.path, before, None), [])
+
+    def test_a_decided_adr_changes_only_its_status_and_superseded_by_lines(self):
+        for status in ("Accepted (Bruno, 2026-12-01)", "Approved", "Superseded by [ADR-9](0009-x.md)", "Rejected"):
+            before = ADR.format(status=status)
+            superseded = before.replace(f"| Status | {status} |", "| Status | Superseded by ADR-9 |").replace(
+                "| Date | 2026-12-01 |", "| Date | 2026-12-01 |\n| Superseded by | In part by [ADR-9](0009-x.md) |\n"
+            )
+            self.assertEqual(policy.check_adr(self.path, before, superseded), [], status)
+
+    def test_a_decided_adr_refuses_a_change_of_its_text(self):
+        before = ADR.format(status="Accepted")
+        errs = policy.check_adr(self.path, before, before.replace("One Postgres", "Two Postgres"))
+        self.assertEqual(len(errs), 1)
+        self.assertIn("write a new ADR that supersedes it", errs[0])
+        self.assertTrue(policy.check_adr(self.path, before, before + "\n## Amendment 2026-12-18\n\nMore.\n"))
+        self.assertTrue(policy.check_adr(self.path, before, before.replace("| Date | 2026-12-01 |", "| Date | 2026-12-18 |")))
+
+    def test_a_status_line_in_the_body_is_text_like_any_other(self):
+        before = ADR.format(status="Accepted")
+        self.assertTrue(policy.check_adr(self.path, before, before + "\nStatus: anything a reader should now believe\n"))
+        self.assertTrue(policy.check_adr(self.path, before, before + "\n| Superseded by | nothing, a new rule |\n"))
+
+    def test_a_decided_adr_is_never_deleted_nor_reopened(self):
+        before = ADR.format(status="Accepted")
+        self.assertIn("never deleted or renamed", policy.check_adr(self.path, before, None)[0])
+        self.assertIn("does not go back", policy.check_adr(self.path, before, ADR.format(status="Proposed"))[0])
+
+    def test_the_status_line_forms(self):
+        self.assertEqual(policy.adr_status(ADR.format(status="Accepted (Bruno)")), "Accepted (Bruno)")
+        self.assertEqual(policy.adr_status("# ADR\n\nStatus: Approved\n"), "Approved")
+        self.assertEqual(policy.adr_status("- **Status**: Proposed\n"), "Proposed")
+        self.assertIsNone(policy.adr_status("# A note\n\nNo status here.\n"))
+
+    def test_only_numbered_files_under_docs_adr_are_records(self):
+        self.assertTrue(policy.ADR_PATH.search("docs/adr/0100-versions-after-the-deploy.md"))
+        self.assertTrue(policy.ADR_PATH.search("services/x/docs/adr/0001-a.md"))
+        self.assertFalse(policy.ADR_PATH.search("docs/adr/README.md"))
+        self.assertFalse(policy.ADR_PATH.search("docs/adr/0001-a.txt"))
+
+
 class Local(unittest.TestCase):
     """`policy.py --local`: the pre-push check on a throwaway repository, with no pull request."""
 
@@ -131,6 +194,7 @@ class Local(unittest.TestCase):
         subprocess.run(["git", *args], check=True, capture_output=True)
 
     def commit(self, path, text, message, author=None):
+        pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(path).write_text(text)
         self.git("add", path)
         extra = ["--author", f"{author} <a@x>"] if author else []
@@ -187,6 +251,20 @@ class Local(unittest.TestCase):
         self.git("checkout", "-q", "-b", "feat/task-2/repo/add-x")
         self.commit("x.md", "a line, with a comma\n", "wip", author="forja-merge[bot]")
         self.assertEqual(self.run_local(), 1)
+
+    def test_an_edit_of_an_accepted_adr_fails_and_a_new_adr_passes(self):
+        adr = "docs/adr/0007-keep-one-database.md"
+        self.git("checkout", "-q", "main")
+        self.commit(adr, ADR.format(status="Accepted"), "docs(adr): [TASK-1] keep one database")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "-b", "docs/task-2/adr/supersede")
+        self.commit("docs/adr/0009-two-databases.md", ADR.format(status="Proposed"), "wip")
+        text = ADR.format(status="Superseded by [ADR-9](0009-two-databases.md)")
+        self.commit(adr, text, "wip")
+        self.assertEqual(self.run_local(), 0)
+        self.commit(adr, text.replace("One Postgres", "Two"), "wip")
+        self.assertEqual(self.run_local(), 1)
+        self.assertEqual(len(policy.check_adrs("origin/main", "HEAD")), 1)
 
     def test_main_is_not_checked(self):
         self.assertEqual(self.run_local(), 0)

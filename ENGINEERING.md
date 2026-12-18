@@ -12,7 +12,7 @@ here for everything below; where they differ, this file wins.
 |---|---|
 | Bruno's own repositories (Forja, the company, this one) | All of this file |
 | PNLD SARE | SARE's own commit, branch, merge request and code patterns, as in its repositories. Not this file |
-| Research (the master's and the papers' code) | Language, naming, code style and README; its own layout for experiments and papers; specs and changelog only when useful |
+| Research (the master's and the papers' code) | Language, naming, code style and README; its own layout for experiments and papers; specs only when useful; no versions, since it deploys nothing |
 | Personal projects | All of this file, lighter: a spec only when it helps, tests of the rules that matter |
 
 ## 2. Language
@@ -30,16 +30,16 @@ Every repository has the same top level; the stack decides the rest. The tree ex
 project at a glance: a reader knows what each folder holds from its name.
 
 ```
-README.md  CHANGELOG.md  CLAUDE.md  REVIEW.md  CODEOWNERS
-docs/        state.md, <topic>.md, adr/, specs/ (section 6)
+README.md  CLAUDE.md  REVIEW.md  CODEOWNERS  version.toml (when it deploys)
+docs/        <topic>.md, adr/, specs/, reference/ (section 6)
 src/         or the stack's layout
 tests/       where the stack keeps tests apart
 scripts/     commands people and CI run
 .github/workflows/
 ```
 
-A repository with several deployable parts (Forja: `core/`, `app/`, `whatsapp/`, `infra/`) has
-one folder per part, each with its own short `README.md`.
+A repository with several deployable parts or domains (Forja: its back end's domains, `app/`,
+`bridges/`, `infra/`) has one folder per part, each with its `README.md` card (section 6).
 
 **Short names.** Files, modules and folders have one word (`ledger.py`, `routines/`,
 `billing.ts`); two words only when one would be ambiguous (`raw-store/`, `rate_limit.py`).
@@ -52,12 +52,14 @@ Names say what a thing is or does, without abbreviations a newcomer must decode.
 | Go | Go's conventions: `MixedCaps`, exported names capitalised, short lowercase package names, `gofmt` |
 | SQL | `snake_case` tables, columns, functions and policies; tables plural |
 | Environment variables | `UPPER_SNAKE` |
-| Folders and docs | Lowercase; a hyphen only when two words are unavoidable. Only the conventional root files are upper case (`README.md`, `CHANGELOG.md`, `CLAUDE.md`, `REVIEW.md`, `CONTRIBUTING.md`, `LICENSE`, `DESIGN.md`) |
+| Folders and docs | Lowercase; a hyphen only when two words are unavoidable. Only the conventional root files are upper case (`README.md`, `CLAUDE.md`, `REVIEW.md`, `CONTRIBUTING.md`, `LICENSE`, `DESIGN.md`) |
 
 ## 4. Code style and tooling
 
 - **Python:** every module, class and public function has a docstring that says what and why.
-  No inline comments: what a comment would say goes in the docstring or a better name.
+  The one other comment is a short why for a non-obvious decision: one line `# Why: <text>`, at
+  most 100 characters, at the end of the line it explains or on the line above it. Anything else a
+  comment would say goes in the docstring or a better name.
 - **Lint, format and type checks in every stack**, configured in the repository and run in CI
   on every pull request:
 
@@ -68,29 +70,41 @@ Names say what a thing is or does, without abbreviations a newcomer must decode.
   | Go | `gofmt -l` (no output), `go vet` |
   | SQL | A formatter and linter such as `sqlfluff`, with the database's dialect |
   | Markdown | `markdownlint` |
+  | YAML, JSON, JSONC | Prettier `--check`, with the standard's [`lint/prettier.json`](lint/prettier.json) |
+  | TOML | Taplo `fmt --check`, with [`lint/taplo.toml`](lint/taplo.toml) unless the repository has its own `taplo.toml` |
+  | GitHub workflows | actionlint |
 
+- **Config files** (YAML, JSON, TOML) are checked by the organisation's policy on every pull
+  request (`policy / config`, [`scripts/lint.py`](scripts/lint.py)), on the files it changes
+  only, with tools pinned by version and digest. It reports until the repository's one-time formatting
+  commit, then the repository's `standard.yml` passes `config_lint: enforce` and a finding fails.
+  Lockfiles are left out.
 - A lint or type rule is disabled only on the line that needs it, naming the rule
-  (`# noqa: E501`, `# type: ignore[arg-type]`); such directives are the only comments Python
-  code carries.
+  (`# noqa: E501`, `# type: ignore[arg-type]`); such directives and the `# Why:` line are the only
+  comments Python code carries.
+- **Dependencies** are pinned packages (lockfiles, image digests, action commits), updated by
+  Renovate from the organisation's preset: each repository's `renovate.json` extends
+  `github>brunolemosdl/.github:renovate-preset` ([`renovate-preset.json`](renovate-preset.json))
+  and adds only its own rules. A dependency is **critical** when a change or the disappearance of
+  its upstream would break messaging (WhatsApp), the ingress or the database: it is vendored into
+  the repository (`go mod vendor` and the like), so an update is a reviewed diff and a deleted
+  upstream cannot stop a build, or built from a pinned version with its plugins pinned by commit.
+  No forks: a fork must be kept in step by hand. The repository lists its critical dependencies
+  in its docs.
 
-## 5. README and changelog
+## 5. README and versions
 
 **README.md**, up to 100 lines, in this order, leaving out what does not apply: name and one
 sentence; run; test (the command CI runs); deploy (or a link to `docs/operations.md`); layout
-(a short table of the top-level folders); docs (links). No badges beyond CI, no roadmap, no
-marketing, no trace of AI tooling.
+(a short table of the top-level folders); docs (links); and, in a repository of one part, its
+state (section 6). No badges beyond CI, no roadmap, no marketing, no trace of AI tooling.
 
-**CHANGELOG.md** in every repository, in [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)
-format: newest first, sections Added, Changed, Deprecated, Removed, Fixed, Security, ISO dates.
-**No pull request edits it**: parallel pull requests all conflicted on it. Pull requests merge by
-squash, so their titles are the history, and the release pull request, the file's only writer,
-adds the version's section with [`scripts/changelog.py`](scripts/changelog.py) (`feat` Added,
-`fix` Fixed, `perf` and `!` Changed, `revert` Removed, the `security` scope Security; `docs`,
-`test`, `ci`, `chore`, `style` and `build` left out), edited by hand where a title reads badly
-(handbook `quality/release.md` for the apps). A title is therefore written as the changelog line
-people will read. Before a repository's first release, what changed lately is
-`scripts/changelog.py --since <tag, commit or date>`; the file keeps its older entries under a
-line that says from when it is generated.
+**No changelog file.** A repository keeps no `CHANGELOG.md`: parallel pull requests all
+conflicted on it, and Git already has the history. A repository that deploys publishes a
+**version** after each successful deploy whose changes ship something: a tag `vX.Y.Z` and a
+GitHub release whose notes are written from the merged pull request titles
+([`CONTRIBUTING.md`](CONTRIBUTING.md), *Versions*). A title is therefore written as the line
+people will read in those notes. A repository that deploys nothing publishes no versions.
 
 ## 6. Docs
 
@@ -99,16 +113,27 @@ The layout was chosen after a short research, with its sources, in
 
 | Kind | Where | Standard |
 |---|---|---|
-| State | `docs/state.md`, the entry point: what works and the known limits, current only, no history (Git keeps it). Once it outgrows one screen it becomes an index of `docs/state/<area>.md`, one file per area with one fact per line, so parallel pull requests touch different files. What is in progress and what waits on the owner is never written there: it is read from the issues (`status:in-progress`, `status:needs-owner`) | This file |
+| Cards | A `README.md` in each domain or deployable folder, with the fixed headings of [`templates/card.md`](templates/card.md): purpose (one sentence), entry points, rules it keeps, **state** (what works and the known limits, one fact per line, current only, no history) and links. A repository of one part keeps its state in the root `README.md`. There is no `docs/state.md` and no `docs/state/`. What is in progress and what waits on the owner is never written there: it is read from the issues (`status:in-progress`, `status:needs-owner`) | This file |
 | Guides | `docs/<topic>.md`, one kind per page: how-to, reference or explanation | [Diátaxis](https://diataxis.fr/) |
-| Decisions | `docs/adr/<NNNN>-<slug>.md`, never rewritten, only superseded | [MADR](https://adr.github.io/madr/), template `templates/specs/_templates/adr.md` |
+| Reference | `docs/reference/`, generated from the code (commands, routes, tools, settings, the domain map) and checked current in CI; never written by hand | This file |
+| Decisions | `docs/adr/<NNNN>-<slug>.md`, immutable once decided (below) | [MADR](https://adr.github.io/madr/), template `templates/specs/_templates/adr.md` |
 | Features | `docs/specs/<domain>/<feature>/` (section 7) | GitHub Spec Kit, Bruno's templates |
-| Changes | `CHANGELOG.md` | Keep a Changelog |
+| Changes | The GitHub releases of the versions (section 5) and `git log --first-parent` | [`CONTRIBUTING.md`](CONTRIBUTING.md), *Versions* |
 | Pending work and ideas | GitHub issues (ideas `status:proposed`) and GitHub Projects | Never a file in the repository |
 
 - Plain English, short sentences, tables where they read faster, no em dash.
 - A rule lives in one place; others link to it.
-- A doc changes in the same pull request as the behaviour it describes.
+- **Doc with the code.** A doc changes in the same pull request as the behaviour it describes. A
+  pull request that changes a domain's code (not only its tests) changes that domain's card, or
+  its body says why not on a line `Docs: unchanged, <reason>`; a repository with a domain map
+  checks it in CI.
+- **ADRs are immutable once decided.** While its status is Proposed (or Draft) an ADR may change
+  freely. Once it is Accepted, Approved, Rejected, Withdrawn or Superseded, only the Status and
+  Superseded by lines of its header (before its first section) change; it never goes back to Proposed, and it is never deleted or renamed.
+  A change of what it says is a new ADR that supersedes the old one, in whole or in part (the
+  old one's Superseded by line says which part). The organisation's policy check refuses
+  anything else ([`scripts/policy.py`](scripts/policy.py)). An ADR keeps the paths and names of
+  its day: a later move or rename does not edit it.
 - Not in a repository: session notes, reports, drafts, plans outside a spec, Bruno's life.
 - Old docs are rewritten into this layout during each repository's migration and deleted at the
   end of it. No archive folders: Git keeps the history.

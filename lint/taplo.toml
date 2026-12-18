@@ -1,0 +1,10 @@
+# The standard's TOML format (ENGINEERING.md, section 4), used by scripts/lint.py when a repository
+# has no taplo.toml of its own. Taplo's defaults, with the order of keys and their spacing kept.
+
+[formatting]
+align_entries = false
+reorder_keys = false
+reorder_arrays = false
+indent_string = "  "
+column_width = 100
+array_trailing_comma = true

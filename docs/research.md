@@ -2,6 +2,9 @@
 
 The research behind the docs rules of [`ENGINEERING.md`](../ENGINEERING.md), section Docs.
 Done on 2026-12-02, before the docs of every repository are rewritten.
+Two of its choices were replaced on 2026-12-17 (forja#2128): `CHANGELOG.md` by the versions
+published after each deploy, and `docs/state.md` by the `README.md` card of each part
+([`ENGINEERING.md`](../ENGINEERING.md), sections 5 and 6). The rest stands.
 
 ## Question
 
