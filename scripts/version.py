@@ -29,6 +29,7 @@ compare link from the last tag.
                                                       the notes of that version
     version.py publish --rev SHA [--main REF] [--repo R] [--dry-run]
                                                       create the tag and the GitHub release at SHA
+                                                      (40 hexadecimal characters, nothing else)
 
 `--subject` replaces the commits after the last tag. `publish` does nothing when no version is due, when
 a tag already holds SHA, or when SHA is not on the first-parent history of `--main` (default
@@ -278,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
     pub.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "publish":
+        if not FULL_SHA.match(args.rev):
+            print(f"version: {args.rev!r} is not a full commit hash", file=sys.stderr)
+            return 1
         sha = git("rev-parse", "--verify", f"{args.rev}^{{commit}}").strip()
         return publish(sha, args.main, args.dry_run, repo=args.repo)
     version, commits, first = plan(args.rev, args.subject)

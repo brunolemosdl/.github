@@ -20,19 +20,21 @@ are read, so a file it never touched never fails it.
 
 `report` (the default) prints each finding as a warning and exits 0, also when a tool cannot be
 installed; `enforce` prints errors and exits 1. A repository switches to `enforce` after its one-time
-formatting commit. Prettier runs through `npx` at a pinned version; Taplo and actionlint are
-downloaded at pinned versions and checked against their SHA-256 before they run.
+formatting commit. Every tool is downloaded at a pinned version and checked against its pinned
+digest before it runs, whatever is on PATH: Prettier as the npm tarball from registry.npmjs.org
+(its sha512 integrity, never through `npx`, so a pull request's `.npmrc` cannot redirect it), run
+with `node` and with `.editorconfig` ignored; Taplo and actionlint as release binaries (SHA-256).
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
 import hashlib
 import io
 import os
 import platform
-import shutil
 import stat
 import subprocess
 import sys
@@ -42,12 +44,16 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 STANDARD = Path(__file__).resolve().parent.parent
-PRETTIER = "prettier@3.10.3"
+PRETTIER = "3.10.3"
 PRETTIER_SUFFIXES = (".yaml", ".yml", ".json", ".jsonc")
 LOCKFILES = frozenset({"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "composer.lock"})
 TAPLO_CONFIGS = ("taplo.toml", ".taplo.toml")
 WORKFLOWS = ".github/workflows/"
 DOWNLOADS = {
+    "prettier": (
+        f"https://registry.npmjs.org/prettier/-/prettier-{PRETTIER}.tgz",
+        "sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==",
+    ),
     "taplo": (
         "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz",
         "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156",
@@ -97,7 +103,10 @@ def commands(groups: dict[str, list[str]], tools: dict[str, str], root: Path = P
     groups = {name: [f"./{p}" for p in paths] for name, paths in groups.items()}
     if groups["prettier"]:
         config = str(STANDARD / "lint" / "prettier.json")
-        out.append(("prettier", ["npx", "--yes", PRETTIER, "--check", "--config", config, "--", *groups["prettier"]]))
+        out.append((
+            "prettier",
+            ["node", tools["prettier"], "--check", "--no-editorconfig", "--config", config, "--", *groups["prettier"]],
+        ))
     if groups["taplo"]:
         own = next((c for c in TAPLO_CONFIGS if (root / c).is_file()), None)
         config = own or str(STANDARD / "lint" / "taplo.toml")
@@ -107,18 +116,29 @@ def commands(groups: dict[str, list[str]], tools: dict[str, str], root: Path = P
     return out
 
 
+def matches(data: bytes, digest: str) -> bool:
+    """Whether `data` has the pinned `digest`: an npm integrity `sha512-<base64>` or a SHA-256 in hex."""
+    if digest.startswith("sha512-"):
+        return base64.b64encode(hashlib.sha512(data).digest()).decode() == digest[len("sha512-"):]
+    return hashlib.sha256(data).hexdigest() == digest
+
+
 def install(name: str, into: Path) -> str:
-    """Download a pinned tool into `into`, check its SHA-256 and return its path (raises on mismatch)."""
-    found = shutil.which(name)
-    if found:
-        return found
-    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64"):
-        raise RuntimeError(f"no pinned {name} for {platform.system()} {platform.machine()}; install it")
+    """Download a pinned tool into `into`, check its digest and return its path (raises on mismatch).
+
+    Prettier is the npm tarball, unpacked, and the path is its `bin/prettier.cjs` for `node`."""
     url, digest = DOWNLOADS[name]
+    if name != "prettier" and (platform.system() != "Linux" or platform.machine() not in ("x86_64", "AMD64")):
+        raise RuntimeError(f"no pinned {name} for {platform.system()} {platform.machine()}")
     with urllib.request.urlopen(url, timeout=60) as response:
         data = response.read()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise RuntimeError(f"{name}: the download from {url} does not match its pinned SHA-256")
+    if not matches(data, digest):
+        raise RuntimeError(f"{name}: the download from {url} does not match its pinned digest")
+    if name == "prettier":
+        target = into / f"prettier-{PRETTIER}"
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            archive.extractall(target, filter="data")
+        return str(target / "package" / "bin" / "prettier.cjs")
     if url.endswith(".tar.gz"):
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             member = archive.extractfile(name)
@@ -154,7 +174,7 @@ def lint(
     tools: dict[str, str] = {}
     failed = 0
     get = get_tool or (lambda name: install(name, Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "standard-lint"))
-    for name in ("taplo", "actionlint"):
+    for name in ("prettier", "taplo", "actionlint"):
         if groups[name]:
             try:
                 tools[name] = get(name)

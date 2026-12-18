@@ -11,8 +11,9 @@
 #   jobs:
 #     version:
 #       if: >-
-#         github.event_name == 'workflow_dispatch' || (github.event.context == '<repo>/deployed' &&
-#         github.event.state == 'success' && github.event.sender.login == '<the deploy App>[bot]')
+#         (github.event_name == 'workflow_dispatch' && github.actor == 'brunolemosdl') ||
+#         (github.event.context == '<repo>/deployed' && github.event.state == 'success' &&
+#         github.event.sender.login == '<the deploy App>[bot]')
 #       permissions: {contents: write}
 #       uses: brunolemosdl/.github/.github/workflows/version.yml@main
 #       with:
@@ -22,8 +23,11 @@
 # It tags the commit with the next version from the Conventional Commits since the last tag and
 # publishes a GitHub release with its notes (scripts/version.py of this repository). The commit must be
 # on the first-parent history of `branch`; a commit a tag already holds and a range of silent types
-# publish nothing. Runs one at a time per repository, never cancelled, so two quick deploys never
-# publish out of order. The token is the job's own GITHUB_TOKEN with contents: write; no secret.
+# publish nothing. Runs one at a time per repository and never cancels a running publication. GitHub
+# keeps at most one pending run per group: a newer deploy's run replaces an older pending one, which
+# loses nothing, since its version covers every commit since the last tag; a dry run has its own
+# group, so it never replaces a pending publication. The token is the job's own GITHUB_TOKEN with
+# contents: write; no secret.
 name: version
 
 on:
@@ -54,7 +58,7 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
     concurrency:
-      group: version-${{ github.repository }}
+      group: version-${{ github.repository }}${{ inputs.dry_run && '-dry' || '' }}
       cancel-in-progress: false
     permissions:
       contents: write

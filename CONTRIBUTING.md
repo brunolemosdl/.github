@@ -388,7 +388,7 @@ it publishes nothing either.
   the watch, only by its App). Its caller workflow passes the deployed commit to the reusable
   [`version.yml`](.github/workflows/version.yml), which runs
   [`scripts/version.py`](scripts/version.py) of this repository. A `workflow_dispatch` with the
-  commit and `dry_run` is the manual way.
+  commit and `dry_run`, allowed to the owner only, is the manual way.
 - **The number** is SemVer from the Conventional Commit subjects of the squash merges since the
   newest tag `vX.Y.Z` reachable from the deployed commit, on the deploying branch's first-parent
   history: `feat` minor; `fix`, `perf` and `revert` patch; breaking (`!` or a `BREAKING CHANGE:`
@@ -403,9 +403,11 @@ it publishes nothing either.
 - **The notes** are the GitHub release: the titles by section (Added, Changed, Removed, Fixed,
   Security), each with its pull request number, and the compare link from the last version. No
   `CHANGELOG.md` is committed.
-- **Safe by construction.** One run at a time per repository, queued, never cancelled; a commit
-  a version tag already holds, or one off the deploying branch's first-parent history, publishes
-  nothing; the token is the job's own `GITHUB_TOKEN` with `contents: write`, no App key and no
+- **Safe by construction.** One run at a time per repository, and a running publication is never
+  cancelled. GitHub keeps one pending run per group, so a newer deploy's run replaces an older
+  pending one, which loses nothing: its version covers every commit since the last tag. A dry
+  run has its own group and never replaces a pending publication. A commit a version tag already
+  holds, or one off the deploying branch's first-parent history, publishes nothing; the token is the job's own `GITHUB_TOKEN` with `contents: write`, no App key and no
   secret. Tags `v*` are never moved or deleted: the ruleset `versions`, added by
   [`scripts/apply.py`](scripts/apply.py) to each repository with `"versions": "deploy"` in
   [`repos.json`](repos.json).

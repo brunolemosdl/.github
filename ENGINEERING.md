@@ -76,7 +76,7 @@ Names say what a thing is or does, without abbreviations a newcomer must decode.
 
 - **Config files** (YAML, JSON, TOML) are checked by the organisation's policy on every pull
   request (`policy / config`, [`scripts/lint.py`](scripts/lint.py)), on the files it changes
-  only, with tools pinned by version. It reports until the repository's one-time formatting
+  only, with tools pinned by version and digest. It reports until the repository's one-time formatting
   commit, then the repository's `standard.yml` passes `config_lint: enforce` and a finding fails.
   Lockfiles are left out.
 - A lint or type rule is disabled only on the line that needs it, naming the rule
@@ -128,8 +128,8 @@ The layout was chosen after a short research, with its sources, in
   its body says why not on a line `Docs: unchanged, <reason>`; a repository with a domain map
   checks it in CI.
 - **ADRs are immutable once decided.** While its status is Proposed (or Draft) an ADR may change
-  freely. Once it is Accepted, Approved, Rejected, Withdrawn or Superseded, only its Status and
-  Superseded by lines change; it never goes back to Proposed, and it is never deleted or renamed.
+  freely. Once it is Accepted, Approved, Rejected, Withdrawn or Superseded, only the Status and
+  Superseded by lines of its header (before its first section) change; it never goes back to Proposed, and it is never deleted or renamed.
   A change of what it says is a new ADR that supersedes the old one, in whole or in part (the
   old one's Superseded by line says which part). The organisation's policy check refuses
   anything else ([`scripts/policy.py`](scripts/policy.py)). An ADR keeps the paths and names of

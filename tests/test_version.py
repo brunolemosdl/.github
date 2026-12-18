@@ -419,6 +419,17 @@ class TestCommandLine(GitCase):
         self.assertIn("- core: Repair (#4)", self.run_main("notes", "--repo", "o/r"))
         self.assertIn("compare/v0.1.0...v0.1.1", self.run_main("notes", "--repo", "o/r"))
 
+    def test_publish_takes_only_a_full_hash_before_git_sees_it(self):
+        self.start()
+        for rev in ("HEAD", "main", "--all", "abc123", "$(id)"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), mock.patch.object(version, "git") as git:
+                self.assertEqual(version.main(["publish", f"--rev={rev}", "--dry-run"]), 1, rev)
+            git.assert_not_called()
+            self.assertIn("not a full commit hash", err.getvalue())
+        sha = self.git("rev-parse", "HEAD")
+        self.assertIn("would tag v0.1.0", self.run_main("publish", "--rev", sha, "--main", "main", "--dry-run"))
+
 
 if __name__ == "__main__":
     unittest.main()

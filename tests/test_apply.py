@@ -66,6 +66,17 @@ class Versions(unittest.TestCase):
         with mock.patch.object(apply, "gh", FakeGitHub([main, apply.versions_ruleset()])):
             self.assertEqual(apply.apply(entry, LABELS, False), [])
 
+    def test_a_versions_ruleset_on_other_tags_or_refs_is_brought_in_line(self):
+        entry = REPOS["brunolemosdl/forja"]
+        main = apply.ruleset("standard", [apply.POLICY_CHECK, *entry["checks"]], False)
+        loose = apply.versions_ruleset() | {"conditions": {"ref_name": {"include": ["refs/tags/release-*"], "exclude": []}}}
+        branch = apply.versions_ruleset() | {"target": "branch"}
+        for wrong in (loose, branch):
+            fake = FakeGitHub([main, wrong])
+            with mock.patch.object(apply, "gh", fake):
+                self.assertEqual(apply.apply(entry, LABELS, True), ["ruleset ~ versions"])
+            self.assertEqual(fake.writes, [("PUT", "repos/brunolemosdl/forja/rulesets/1", apply.versions_ruleset())])
+
     def test_a_repository_that_does_not_deploy_gets_no_versions_ruleset(self):
         entry = REPOS["brunolemosdl/claude-config"]
         main = apply.ruleset("standard", [apply.POLICY_CHECK, *entry["checks"]], False)

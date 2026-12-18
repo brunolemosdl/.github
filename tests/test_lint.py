@@ -55,8 +55,8 @@ class Lint(unittest.TestCase):
         self.assertEqual(groups["actionlint"], [".github/workflows/ci.yml"])
 
     def test_prettier_always_uses_the_standards_config_and_paths_are_never_options(self):
-        cmds = dict(lint.commands({"prettier": ["-x.json"], "taplo": [], "actionlint": []}, {}))
-        self.assertEqual(cmds["prettier"][:5], ["npx", "--yes", lint.PRETTIER, "--check", "--config"])
+        cmds = dict(lint.commands({"prettier": ["-x.json"], "taplo": [], "actionlint": []}, {"prettier": "/p/prettier.cjs"}))
+        self.assertEqual(cmds["prettier"][:5], ["node", "/p/prettier.cjs", "--check", "--no-editorconfig", "--config"])
         self.assertTrue(cmds["prettier"][5].endswith("lint/prettier.json"))
         self.assertEqual(cmds["prettier"][-1], "./-x.json")
 
@@ -76,7 +76,7 @@ class Lint(unittest.TestCase):
     def test_report_warns_and_passes(self):
         code, calls, out = self.run_lint(["a.yaml", "pyproject.toml", ".github/workflows/ci.yml"], "report", code=1)
         self.assertEqual(code, 0)
-        self.assertEqual([c[0] for c in calls], ["npx", "/bin/taplo", "/bin/actionlint"])
+        self.assertEqual([c[0:2] for c in calls], [["node", "/bin/prettier"], ["/bin/taplo", "fmt"], ["/bin/actionlint", "./.github/workflows/ci.yml"]])
         self.assertIn("::warning::lint: prettier found problems", out)
         self.assertNotIn("::error::", out)
 
@@ -103,20 +103,28 @@ class Lint(unittest.TestCase):
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertEqual(lint.lint(["a.yaml"], "report", missing), 0)
-            self.assertEqual(lint.lint(["a.yaml"], "enforce", missing), 1)
+            self.assertEqual(lint.lint(["a.yaml"], "report", missing, lambda name: name), 0)
+            self.assertEqual(lint.lint(["a.yaml"], "enforce", missing, lambda name: name), 1)
         self.assertIn("prettier could not run", out.getvalue())
 
     def test_a_download_that_does_not_match_its_digest_is_refused(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b"not the binary"
-        with mock.patch.object(lint.shutil, "which", return_value=None), \
-                mock.patch.object(lint.platform, "system", return_value="Linux"), \
+        with mock.patch.object(lint.platform, "system", return_value="Linux"), \
                 mock.patch.object(lint.platform, "machine", return_value="x86_64"), \
                 mock.patch.object(lint.urllib.request, "urlopen", return_value=response):
-            with self.assertRaisesRegex(RuntimeError, "does not match its pinned SHA-256"):
-                lint.install("taplo", pathlib.Path("bin"))
-        self.assertFalse(pathlib.Path("bin/taplo").exists())
+            for name in ("taplo", "prettier"):
+                with self.assertRaisesRegex(RuntimeError, "does not match its pinned digest"):
+                    lint.install(name, pathlib.Path("bin"))
+        self.assertFalse(pathlib.Path("bin").exists())
+
+    def test_prettier_comes_from_the_npm_registry_pinned_by_its_sha512_integrity(self):
+        url, digest = lint.DOWNLOADS["prettier"]
+        self.assertTrue(url.startswith("https://registry.npmjs.org/prettier/-/prettier-"))
+        self.assertTrue(digest.startswith("sha512-"))
+        self.assertTrue(lint.matches(b"abc", "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="))
+        self.assertFalse(lint.matches(b"abd", "sha512-3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="))
+        self.assertTrue(lint.matches(b"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
 
     def test_an_unknown_mode_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

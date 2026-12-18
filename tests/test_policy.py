@@ -148,6 +148,11 @@ class Adr(unittest.TestCase):
         self.assertTrue(policy.check_adr(self.path, before, before + "\n## Amendment 2026-12-18\n\nMore.\n"))
         self.assertTrue(policy.check_adr(self.path, before, before.replace("| Date | 2026-12-01 |", "| Date | 2026-12-18 |")))
 
+    def test_a_status_line_in_the_body_is_text_like_any_other(self):
+        before = ADR.format(status="Accepted")
+        self.assertTrue(policy.check_adr(self.path, before, before + "\nStatus: anything a reader should now believe\n"))
+        self.assertTrue(policy.check_adr(self.path, before, before + "\n| Superseded by | nothing, a new rule |\n"))
+
     def test_a_decided_adr_is_never_deleted_nor_reopened(self):
         before = ADR.format(status="Accepted")
         self.assertIn("never deleted or renamed", policy.check_adr(self.path, before, None)[0])

@@ -207,13 +207,17 @@ def want_checks(rs: dict) -> list[str]:
 
 
 def norm(rs: dict) -> str:
+    """What makes two rulesets the same for the standard: rules, bypass, enforcement, target and refs."""
     rules = sorted(({"type": r["type"], "parameters": {k: v for k, v in (r.get("parameters") or {}).items()
                                                          if k in ("required_approving_review_count", "dismiss_stale_reviews_on_push",
                                                                   "require_code_owner_review", "required_review_thread_resolution",
                                                                   "allowed_merge_methods", "required_status_checks")}}
                     for r in rs.get("rules", [])), key=lambda r: r["type"])
     bypass = sorted((b["actor_id"], b["actor_type"], b["bypass_mode"]) for b in rs.get("bypass_actors") or [])
-    return json.dumps({"rules": rules, "bypass": bypass, "enf": rs.get("enforcement")}, sort_keys=True)
+    ref = (rs.get("conditions") or {}).get("ref_name") or {}
+    refs = {k: sorted(ref.get(k) or []) for k in ("include", "exclude")}
+    return json.dumps({"rules": rules, "bypass": bypass, "enf": rs.get("enforcement"),
+                       "target": rs.get("target"), "refs": refs}, sort_keys=True)
 
 
 def main() -> int:

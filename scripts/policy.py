@@ -176,9 +176,16 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
+def adr_header(lines: list[str]) -> int:
+    """How many lines the ADR's header block has: everything before its first `## ` section."""
+    return next((i for i, line in enumerate(lines) if line.startswith("## ")), len(lines))
+
+
 def adr_status(text: str) -> str | None:
-    """The value of an ADR's Status field (a `| Status | ... |` row or a `Status: ...` line), or None."""
-    for line in text.splitlines():
+    """The value of an ADR's Status field (a `| Status | ... |` row or a `Status: ...` line in its
+    header block), or None."""
+    lines = text.splitlines()
+    for line in lines[: adr_header(lines)]:
         m = ADR_FIELD.match(line)
         if m and m[1].lower() == "status":
             return m[2].strip().strip("|").strip()
@@ -197,11 +204,18 @@ def check_adr(path: str, before: str, after: str | None) -> list[str]:
     new_status = adr_status(after)
     if new_status is not None and OPEN_STATUS.match(new_status):
         errs.append(f"{path}: a decided ADR does not go back to '{new_status[:30]}'")
-    for line in difflib.ndiff(before.splitlines(), after.splitlines()):
-        if line[:2] in ("- ", "+ ") and line[2:].strip() and not ADR_FIELD.match(line[2:]):
+    old, new = before.splitlines(), after.splitlines()
+    old_header, new_header = adr_header(old), adr_header(new)
+    changed = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag != "equal":
+            changed += [(i, old[i], old_header) for i in range(i1, i2)]
+            changed += [(j, new[j], new_header) for j in range(j1, j2)]
+    for index, line, header in changed:
+        if line.strip() and not (index < header and ADR_FIELD.match(line)):
             errs.append(
-                f"{path}: a decided ADR changes only its Status and Superseded by lines "
-                f"(got '{line[2:].strip()[:50]}'); write a new ADR that supersedes it"
+                f"{path}: a decided ADR changes only the Status and Superseded by lines of its header "
+                f"(got '{line.strip()[:50]}'); write a new ADR that supersedes it"
             )
             break
     return errs
