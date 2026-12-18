@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/prettierrc",
+  "printWidth": 80,
+  "tabWidth": 2,
+  "useTabs": false,
+  "endOfLine": "lf",
+  "overrides": [
+    {
+      "files": ["*.jsonc", "tsconfig*.json", ".vscode/*.json"],
+      "options": { "trailingComma": "none" }
+    }
+  ]
+}

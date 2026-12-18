@@ -10,6 +10,10 @@
 #
 # A repository with its own runner passes its label: `with: {runner: forja-core}`.
 # The required status check is then "policy / check". No secrets are used.
+#
+# The job `config` ("policy / config") formats and lints the YAML, JSON and TOML files the pull
+# request changes (scripts/lint.py). It reports and never fails until the repository passes
+# `with: {config_lint: enforce}`, after its one-time formatting commit.
 name: policy
 
 on:
@@ -27,6 +31,10 @@ on:
         description: Label of the runner that runs the check (a self-hosted one of the caller)
         type: string
         default: ubuntu-latest
+      config_lint:
+        description: report (warn only) or enforce (fail) for the changed YAML, JSON and TOML files
+        type: string
+        default: report
 
 permissions:
   contents: read
@@ -37,12 +45,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out the pull request
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Check out the standard
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: brunolemosdl/.github
           path: .standard
@@ -52,3 +60,29 @@ jobs:
           OWNER_NAME: ${{ inputs.owner_name }}
           RELEASE_FLOW: ${{ inputs.release_flow }}
         run: python3 .standard/scripts/policy.py
+
+  config:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the standard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: brunolemosdl/.github
+          path: .standard
+          persist-credentials: false
+      - name: Format and lint the changed YAML, JSON and TOML files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          CONFIG_LINT: ${{ inputs.config_lint }}
+        # In the standard itself, the pull request's own lint.py and configs check it.
+        run: |
+          standard=.standard
+          if [ "$GITHUB_REPOSITORY" = brunolemosdl/.github ]; then standard=.; fi
+          python3 "$standard/scripts/lint.py" --base "$BASE" --head "$HEAD"
