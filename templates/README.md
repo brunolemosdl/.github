@@ -24,5 +24,8 @@ repository's domains. A feature starts by copying `_templates/core/` into
 ([`_templates/README.md`](specs/_templates/README.md)). An ADR copies `_templates/adr.md` to
 `docs/adr/<NNNN>-<slug>.md`.
 
+[`card.md`](card.md) is the `README.md` card of a domain or deployable folder (purpose, entry
+points, rules, state, links; [`ENGINEERING.md`](../ENGINEERING.md), section 6).
+
 The templates are ordinary Markdown based on the structure of GitHub Spec Kit
 ([`standard/references.md`](specs/standard/references.md)); they install no tool.
