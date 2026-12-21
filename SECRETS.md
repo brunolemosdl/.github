@@ -16,6 +16,12 @@ way, one tool ([`scripts/secret.py`](scripts/secret.py)). Decided on 2026-12-02 
 - A value is **typed by Bruno at a hidden prompt** (`secret set`) and goes straight into the
   encrypted file. It is never an argument, never printed, never in the shell history or in clear
   on disk, and never pasted in a chat.
+- A random value that only Forja's own services share (a token between two of its services, a
+  webhook secret it gives an outside service) may be **generated** instead (`secret generate`,
+  Bruno's decision of 2026-12-20): the tool makes it from the system's random source and stores it
+  in Bruno's vault (Vaultwarden, his personal items) and in the encrypted file, and nobody sees it.
+  A secret an outside service issues (an API key, an app password, an OAuth client secret) is
+  still typed by Bruno with `secret set`.
 - A file the server generates itself (a database password made at setup) is **encrypted on the
   server** (`secret pull`): only the ciphertext leaves it.
 
@@ -37,11 +43,13 @@ is copied), its recipient in `.sops.yaml`, and `sops updatekeys` on the files it
 ## The tool
 
 Run it inside the repository, from WSL. It needs `sops` and Bruno's age key; the alias
-`secret` points to `~/workspace/personal/.github/scripts/secret.py`.
+`secret` points to `~/workspace/personal/.github/scripts/secret.py`. `secret generate` also needs
+the Bitwarden CLI unlocked by Bruno (`export BW_SESSION="$(bw unlock --raw)"`).
 
 ```bash
 secret set <file> <NAME>                     # a hidden prompt; creates the file if it is new
 secret set <file> <NAME_B64> --multiline     # a .pem or anything with several lines, as base64
+secret generate <file> <NAME> [--bytes 32] [--replace]   # random, into the vault and the file, never shown
 secret unset <file> <NAME>
 secret rename <file> <OLD> <NEW>             # move a value to a new name, inside the file
 secret list <file> ...                       # names, and whether each is set
@@ -60,6 +68,14 @@ both names: run `secret unset <file> <NEW>`, or `git checkout -- <file>`, and st
 Running it the other way (`secret rename <file> <NEW> <OLD>`) gives back the same names and the
 same values, not the same bytes: `NEW` goes to the end of the file and the ciphertext changes. It
 decrypts, so it needs Bruno's age key, like `secret list`.
+
+`secret generate` makes the value with `secrets.token_urlsafe` (32 random bytes unless `--bytes`
+says more; at least 16), writes it with `sops set --value-stdin`, then hands the vault a login item
+named `NAME (repository) [path]` through `bw create item` on stdin; the value is never an argument,
+never printed, never logged and never in a clear file, and `bw`'s answer, which carries it, is
+dropped. It refuses a name the file already gives a value unless `--replace`, and a `_B64` name.
+If the vault step fails, or Ctrl-C comes, the file is put back as it was (a new file is removed), so
+a value never exists only where nobody can read it. Bruno reads it later, if ever, in the vault.
 
 Then commit the file (one commit per change, `chore(<scope>): [TASK-n] ...`), open the pull request
 and deploy as the repository says. The value never shows in the diff: only the ciphertext changes.

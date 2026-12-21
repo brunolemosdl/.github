@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import importlib.util
 import io
@@ -100,8 +101,7 @@ HAVE_SOPS = all(shutil.which(tool) for tool in ("sops", "age-keygen", "git"))
 VALUE = "Zx9-th3-v4lue/with=odd chars+and\\backslash\u00e9"
 
 
-@unittest.skipUnless(HAVE_SOPS, "needs sops, age-keygen and git")
-class RenameWithSops(unittest.TestCase):
+class Sandbox(unittest.TestCase):
     """The real tool on a throwaway repository, key and file: nothing here is a real secret."""
 
     def setUp(self):
@@ -175,6 +175,12 @@ class RenameWithSops(unittest.TestCase):
         )
         return json.loads(out.stdout)
 
+
+
+@unittest.skipUnless(HAVE_SOPS, "needs sops, age-keygen and git")
+class RenameWithSops(Sandbox):
+    """`secret rename` in the sandbox."""
+
     def test_the_key_moves_and_the_value_is_unchanged(self):
         before = self.stored()
         done = self.secret("rename", "secrets/x.env", "OLD_NAME", "NEW_NAME")
@@ -242,3 +248,95 @@ class RenameWithSops(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_SOPS, "needs sops, age-keygen and git")
+class GenerateWithSops(Sandbox):
+    """`secret generate` on the throwaway repository, with a fake `bw` that records its arguments and keeps
+    the item it was given (stdin) where the test reads it, as Bruno's vault would."""
+
+    def setUp(self):
+        super().setUp()
+        base = pathlib.Path(self.dir.name)
+        self.bw_log, self.vault = base / "bw-argv.log", base / "vault"
+        self.vault.mkdir()
+        fake = self.bin / "bw"
+        # BW_FAIL makes `bw create` fail, so the file has to be put back
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'printf \'%s\\n\' "$*" >> "{self.bw_log}"\n'
+            '[ -n "$BW_FAIL" ] && { echo "vault is locked" >&2; exit 1; }\n'
+            f'cat > "{self.vault}/$(date +%s%N).b64"\n'
+            'echo \'{"object":"item","login":{"password":"echoed"}}\'\n'
+        )
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        self.env["BW_SESSION"] = "throwaway-session"
+
+    def items(self):
+        return [json.loads(base64.b64decode(p.read_bytes())) for p in sorted(self.vault.iterdir())]
+
+    def test_the_value_is_random_and_the_same_in_the_file_and_the_vault(self):
+        done = self.secret("generate", "secrets/x.env", "NEW_TOKEN")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        stored = self.stored()
+        self.assertEqual(stored["OTHER_NAME"], "keep")
+        value = stored["NEW_TOKEN"]
+        self.assertGreaterEqual(len(value), 43)
+        [item] = self.items()
+        self.assertEqual(item["login"]["password"], value)
+        self.assertEqual(item["name"], "NEW_TOKEN (repo) [secrets/x.env]")
+        self.assertEqual(item["type"], 1)
+        self.assertEqual(self.secret("generate", "secrets/x.env", "SECOND_TOKEN").returncode, 0)
+        self.assertNotEqual(self.stored()["SECOND_TOKEN"], value)
+
+    def test_the_value_never_reaches_output_arguments_or_a_clear_file(self):
+        done = self.secret("generate", "secrets/x.env", "NEW_TOKEN")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        value = self.stored()["NEW_TOKEN"]
+        self.assertIn("nobody saw it", done.stdout)
+        for text in (done.stdout, done.stderr, self.argv_log.read_text(), self.bw_log.read_text()):
+            self.assertNotIn(value, text)
+        self.assertEqual(self.bw_log.read_text(), "create item\n")
+        left = [p for p in self.tmp.rglob("*") if p.is_file()]
+        left += [p for p in self.repo.rglob("*") if p.is_file() and ".git" not in p.parts]
+        for path in left:
+            self.assertNotIn(value.encode(), path.read_bytes(), str(path))
+
+    def test_a_new_file_is_created_encrypted(self):
+        done = self.secret("generate", "secrets/new.env", "FRESH_TOKEN")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        raw = (self.repo / "secrets" / "new.env").read_text()
+        self.assertIn("sops_mac=", raw)
+        self.assertIn("FRESH_TOKEN=ENC[", raw)
+
+    def test_it_refuses_a_name_with_a_value_unless_replace(self):
+        raw = self.file.read_bytes()
+        refused = self.secret("generate", "secrets/x.env", "OTHER_NAME")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("nothing changed", refused.stderr)
+        self.assertEqual(self.file.read_bytes(), raw)
+        self.assertEqual(self.items(), [])
+        done = self.secret("generate", "secrets/x.env", "OTHER_NAME", "--replace")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotEqual(self.stored()["OTHER_NAME"], "keep")
+
+    def test_a_failing_vault_puts_the_file_back_and_a_new_file_is_removed(self):
+        raw = self.file.read_bytes()
+        self.env["BW_FAIL"] = "1"
+        failed = self.secret("generate", "secrets/x.env", "NEW_TOKEN")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("vault is locked", failed.stderr)
+        self.assertNotIn("Traceback", failed.stderr)
+        self.assertEqual(self.file.read_bytes(), raw)
+        self.assertEqual(self.secret("generate", "secrets/other.env", "NEW_TOKEN").returncode, 1)
+        self.assertFalse((self.repo / "secrets" / "other.env").exists())
+
+    def test_it_refuses_without_an_unlocked_vault_small_sizes_and_b64_names(self):
+        raw = self.file.read_bytes()
+        del self.env["BW_SESSION"]
+        self.assertIn("unlock the vault", self.secret("generate", "secrets/x.env", "NEW_TOKEN").stderr)
+        self.env["BW_SESSION"] = "throwaway-session"
+        self.assertEqual(self.secret("generate", "secrets/x.env", "NEW_TOKEN", "--bytes", "8").returncode, 1)
+        self.assertEqual(self.secret("generate", "secrets/x.env", "KEY_B64").returncode, 1)
+        self.assertEqual(self.file.read_bytes(), raw)
+        self.assertFalse(self.bw_log.exists())
