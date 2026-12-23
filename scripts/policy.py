@@ -10,6 +10,11 @@ whose status at the merge base is anything but Proposed or Draft may change only
 Superseded by lines, may not go back to Proposed or Draft, and is never deleted or renamed. A change
 of what it says is a new ADR that supersedes it.
 
+In `brunolemosdl/forja` alone it also accepts what the self-repair pipeline writes (ADR-121 there,
+*Who may author what*): see `commit_authors` and `may_refer`. The repository and the pull request's
+opener come from GitHub; a commit's author is a text its writer chooses, so this keeps order and is
+no proof of identity.
+
 `policy.py --local [--base <ref>]` runs the same check before a push, from the work branch:
 the branch name, its commits and the lines it adds against `origin/main` (or `--base`), and,
 when the branch already has a pull request (`gh pr view`, skipped when `gh` is missing or
@@ -37,6 +42,8 @@ TOOLING = re.compile(r"(generated|written|created) (with|by) (claude|copilot|cha
 CLOSES = re.compile(r"\b(?:closes|fixes|resolves)[ \t]+(?:([\w.-]+)/([\w.-]+))?#(\d+)\b", re.I | re.A)
 CLOSES_FIRST = re.compile(r"(?:closes|fixes|resolves)[ \t]+(?:[\w.-]+/[\w.-]+)?#\d+\b", re.I | re.A)
 CLOSES_OWNER = "brunolemosdl"
+ORIGIN = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?")
+REFS_LINE = re.compile(r"refs[ \t]+#(\d+)", re.I | re.A)
 SECRETS = [
     ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("AWS key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
@@ -56,24 +63,60 @@ EXEMPT_AUTHORS = ("renovate[bot]", "dependabot[bot]")
 # Apps allowed to author the merge of the base into a work branch (`PUT /pulls/<n>/update-branch`
 # made with the App's token). Only that merge passes for them, see `check_commit`.
 MERGE_APPS = ("forja-merge[bot]",)
+# The self-repair pipeline (ADR-121 of brunolemosdl/forja), in that repository only.
+PIPELINE_REPO = "brunolemosdl/forja"
+BUILDER_APP = "forja-builder[bot]"  # writes the commits of the pull requests it opened
+AGENT_APP = "forja-agent[bot]"  # merges the base into a branch, and opens the reverts
 MAX_HEADER = 100
 ADR_PATH = re.compile(r"(?:^|/)docs/adr/\d{4}-[^/]+\.md$")
 ADR_FIELD = re.compile(r"^\s*(?:\|\s*|[-*]\s+)?(?:\*\*)?(status|superseded by)(?:\*\*)?\s*(?:\||:)\s*(.*)$", re.I)
 OPEN_STATUS = re.compile(r"^(?:proposed|draft)\b", re.I)
 
 
-def check_closes(body: str, task: str | None) -> list[str]:
+def commit_authors(repo: str, opener: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Who may author a commit besides the owner, for a pull request of `repo` opened by `opener`:
+    the Apps whose every commit passes, and the Apps whose merge of the base passes."""
+    if repo != PIPELINE_REPO:
+        return (), MERGE_APPS
+    return ((BUILDER_APP,) if opener == BUILDER_APP else ()), (*MERGE_APPS, AGENT_APP)
+
+
+def may_refer(repo: str, opener: str, branch: str) -> bool:
+    """Whether the body may start with `Refs`, which leaves the issue open until the fix is proved:
+    a pull request of the pipeline, or of the revert routine on its own branch."""
+    return repo == PIPELINE_REPO and (opener == BUILDER_APP or (opener == AGENT_APP and branch.startswith("revert/")))
+
+
+def check_refs(lines: list[str], task: str | None) -> list[str]:
+    """The `Refs #<n>` lines at the top of a body that starts with one: the branch's task is among them."""
+    numbers = []
+    for line in lines:
+        m = REFS_LINE.fullmatch(line)
+        if not m:
+            break
+        numbers.append(m[1])
+    if task in numbers:
+        return []
+    named = ", ".join(f"#{n}" for n in numbers)
+    return [f"body: refers to {named} but the branch " + (f"is task-{task}" if task else "names no task")]
+
+
+def check_closes(body: str, task: str | None, refs: bool = False) -> list[str]:
     """The body starts with `Closes` lines, and the branch's task is among the issues they close.
 
     The task may be a local `#n` or a `brunolemosdl/<repo>#n` reference, so a pull request that
     mirrors an issue of another repository of the organisation can name the issue of record.
+    With `refs` (see `may_refer`), a body may start with `Refs #<n>` lines instead.
     """
+    lines = [line.strip() for line in body.lstrip().splitlines()]
+    if refs and lines and REFS_LINE.fullmatch(lines[0]):
+        return check_refs(lines, task)
     # only the run of `Closes` lines at the top counts: prose, quotes, comments and code blocks below it do not
     block = []
-    for line in body.lstrip().splitlines():
-        if not CLOSES_FIRST.match(line.strip()):
+    for line in lines:
+        if not CLOSES_FIRST.match(line):
             break
-        block.append(line.strip())
+        block.append(line)
     if not block:
         return ["body: start with `Closes #<issue>` or `Closes brunolemosdl/<repo>#<issue>`"]
     errs, numbers = [], []
@@ -122,18 +165,29 @@ def check_message(sha: str, message: str, author: str, owner: str, task: str | N
     return errs
 
 
-def check_commit(sha: str, message: str, author: str, owner: str, parents: tuple[str, ...] = (), on_base=None) -> list[str]:
+def check_commit(
+    sha: str,
+    message: str,
+    author: str,
+    owner: str,
+    parents: tuple[str, ...] = (),
+    on_base=None,
+    authors: tuple[str, ...] = (),
+    merge_apps: tuple[str, ...] = MERGE_APPS,
+) -> list[str]:
     """What a commit of a work branch must respect: the owner as author and no tool trailer.
 
     Its header is free: work merges by squash, so only the pull request title (checked
-    separately) and the body the merging session writes reach the base branch. The one author
-    other than the owner is an App of `MERGE_APPS` merging the base into the branch: a commit
-    with two parents whose second parent `on_base` says is on the base (anything else by an
-    App is refused). Both problems found here are fixed in place, with an amend and
-    `git push --force-with-lease` on the author's own branch."""
+    separately) and the body the merging session writes reach the base branch. Other than the
+    owner, the author may be an App of `merge_apps` merging the base into the branch (a commit
+    with two parents whose second parent `on_base` says is on the base), or an App of `authors`
+    (`commit_authors` gives both). Anything else by an App is refused. Both problems found here
+    are fixed in place, with an amend and `git push --force-with-lease` on the author's own
+    branch."""
     where = f"commit {sha[:7]}"
-    merge_app = author in MERGE_APPS and len(parents) == 2 and on_base is not None and on_base(parents[1])
-    errs = [] if not owner or author == owner or merge_app else [f"{where}: author is '{author}', expected '{owner}'"]
+    merge_app = author in merge_apps and len(parents) == 2 and on_base is not None and on_base(parents[1])
+    allowed = not owner or author == owner or author in authors or merge_app
+    errs = [] if allowed else [f"{where}: author is '{author}', expected '{owner}'"]
     for ln in message.rstrip("\n").split("\n")[1:]:
         if TRAILER.match(ln.strip()):
             errs.append(f"{where}: trailer '{ln.strip()}' is not allowed")
@@ -142,16 +196,17 @@ def check_commit(sha: str, message: str, author: str, owner: str, parents: tuple
     return errs
 
 
-def check_commits(head: str, base: str, owner: str) -> list[str]:
+def check_commits(head: str, base: str, owner: str, repo: str = "", opener: str = "") -> list[str]:
     """`check_commit` for every commit of `head` that `base` does not have."""
     def on_base(sha: str) -> bool:
         return subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], capture_output=True).returncode == 0
 
     errs: list[str] = []
+    authors, merge_apps = commit_authors(repo, opener)
     log = git("log", "--format=%H%x1f%an%x1f%P%x1f%B%x1e", head, f"^{base}")
     for rec in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
         sha, author, parents, message = rec.split("\x1f", 3)
-        errs += check_commit(sha, message, author, owner, tuple(parents.split()), on_base)
+        errs += check_commit(sha, message, author, owner, tuple(parents.split()), on_base, authors, merge_apps)
     return errs
 
 
@@ -253,6 +308,13 @@ def check_release_flow(branch: str, target: str, title: str) -> tuple[str, list[
     return "work", [f"pull requests go into staging (or main for a release), not '{target}'"]
 
 
+def local_repo() -> str:
+    """`<owner>/<name>` of `origin` when it is on GitHub, else empty (no repository's exception applies)."""
+    r = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
+    m = ORIGIN.fullmatch(r.stdout.strip()) if r.returncode == 0 else None
+    return m[1] if m else ""
+
+
 def local_pr(branch: str) -> dict | None:
     """The pull request of the branch, as the event would carry it, or None (none yet, no gh)."""
     try:
@@ -265,7 +327,10 @@ def local_pr(branch: str) -> dict | None:
     if r.returncode != 0:
         return None
     data = json.loads(r.stdout)
-    return {"title": data.get("title", ""), "body": data.get("body") or "", "login": (data.get("author") or {}).get("login", "")}
+    login = (data.get("author") or {}).get("login", "")
+    if login.startswith("app/"):  # `gh` writes an App as `app/<name>`, the event as `<name>[bot]`
+        login = f"{login[4:]}[bot]"
+    return {"title": data.get("title", ""), "body": data.get("body") or "", "login": login}
 
 
 def local_main(argv: list[str]) -> int:
@@ -283,10 +348,11 @@ def local_main(argv: list[str]) -> int:
     if not m:
         errs.append(f"branch '{branch}' is not `<type>/task-<n>/<scope>/<short-description>`")
     pr = local_pr(branch)
+    repo, opener = local_repo(), pr["login"] if pr else ""
     if pr:
         errs += check_header(pr["title"], "title", task)
-        errs += check_closes(pr["body"], task)
-    errs += check_commits("HEAD", base, owner)
+        errs += check_closes(pr["body"], task, may_refer(repo, opener, branch))
+    errs += check_commits("HEAD", base, owner, repo, opener)
     errs += check_added(git("diff", "--unified=0", f"{base}...HEAD"))
     errs += check_adrs(base, "HEAD")
     for e in errs:
@@ -303,7 +369,11 @@ def main() -> int:
     owner = os.environ.get("OWNER_NAME", "")
     branch, title, body = pr["head"]["ref"], pr["title"], pr.get("body") or ""
     base, head = pr["base"]["sha"], pr["head"]["sha"]
-    if branch.startswith(EXEMPT_BRANCHES) or pr["user"]["login"] in EXEMPT_AUTHORS:
+    repo = (pr["base"].get("repo") or {}).get("full_name", "")
+    opener = pr["user"]["login"]
+    # the pipeline's Apps do not leave the check by naming a branch like a dependency bot's
+    pipeline = repo == PIPELINE_REPO and opener in (BUILDER_APP, AGENT_APP)
+    if (branch.startswith(EXEMPT_BRANCHES) and not pipeline) or opener in EXEMPT_AUTHORS:
         print(f"{branch}: exempt from the standard (dependency updates)")
         return 0
     errs: list[str] = []
@@ -333,8 +403,8 @@ def main() -> int:
     if not m:
         errs.append(f"branch '{branch}' is not `<type>/task-<n>/<scope>/<short-description>`")
     errs += check_header(title, "title", task)
-    errs += check_closes(body, task)
-    errs += check_commits(head, base, owner)
+    errs += check_closes(body, task, may_refer(repo, opener, branch))
+    errs += check_commits(head, base, owner, repo, opener)
     errs += check_added(git("diff", "--unified=0", f"{base}...{head}"))
     errs += check_adrs(base, head)
     for e in errs:
