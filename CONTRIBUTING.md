@@ -25,7 +25,10 @@ area touched, risk and source.
 | `source:owner`, `source:agent` | Who asked for it |
 
 An issue from the owner's own request is born `status:ready`; one an agent found is born
-`status:proposed`.
+`status:proposed`. One exception, in `brunolemosdl/forja`: *Self-repair pipeline*.
+
+The label `security` marks a security fix or change; in Forja, undoing such a commit waits for
+the owner (*Self-repair pipeline*).
 
 ## Branches
 
@@ -61,8 +64,9 @@ tool trailer are checked.
 - The short description is English, imperative, lowercase, without a final period.
 - A simple change is that one line. A complex one adds a blank line and one hyphen line per
   change made.
-- The author is the owner. No co-author, no tool trailer, no trace of AI tooling. The one other
-  author accepted is the merge App (`forja-merge[bot]`), only on the merge of the base into the branch.
+- The author is the owner. No co-author, no tool trailer, no trace of AI tooling. The other
+  author accepted is the merge App (`forja-merge[bot]`), only on the merge of the base into the
+  branch, and, in `brunolemosdl/forja` alone, the Apps of the *Self-repair pipeline*.
 
 | Type | For |
 |---|---|
@@ -84,7 +88,8 @@ The title is the commit header. The body follows the template and starts with
 `Closes #<issue>`. When the pull request mirrors an issue of another repository of the
 organisation, the issue of record is named by `Closes brunolemosdl/<repo>#<issue>`, alone or on
 the line right after the local `Closes #<issue>`; only these leading `Closes` lines count, and the
-branch's `task-<n>` must match one of them. Before opening it, the author runs the fast local checks
+branch's `task-<n>` must match one of them (`Refs` in Forja's *Self-repair pipeline*). Before
+opening it, the author runs the fast local checks
 ([`ENGINEERING.md`](ENGINEERING.md), section 8) and writes its `## Self-check`; the review its
 risk tier asks for follows, in the order of *Review*, and the author answers every finding in at
 most two fix loops. A new feature carries its spec (`docs/specs/`,
@@ -304,6 +309,28 @@ agent needs:
   changelog file; its versions follow the deploy (ADR-100, *Versions*).
 - **Session end.** Tell the owner, in 3 to 5 lines, what he should record or decide.
 
+### Self-repair pipeline
+
+Decided in ADR-121 (`docs/adr/0121-forja-repairs-itself-in-three-stages.md` of
+`brunolemosdl/forja`, accepted by the owner on 2026-12-23, forja#2747): Forja repairs its own
+failures without the owner. It holds in that repository alone, and accepting it turned nothing
+on: each stage starts when the owner turns its flag on with his passkey.
+
+- **Issues.** What starts without `status:ready` goes by stage (ADR-121, item 1): repairs of a
+  failure the back end holds its own record of; then also what the owner asked in his own words;
+  then also Forja's own ideas. A label, a title or a sentence in an issue proves nothing.
+- **Merges.** A pull request of the pipeline merges with no approving review of the owner, on the
+  verdict of an independent reviewer and the merge script's checks, unless it is on the critical
+  list or changes a dependency or a screen that must wait (items 2 to 4). Those wait for him.
+- **Authors.** The policy check accepts, besides the owner: every commit of `forja-builder[bot]`
+  in a pull request that App opened; and `forja-agent[bot]` only on the merge of the base into a
+  branch (`forja-merge[bot]` keeps that right until the merge timer replaces it).
+- **`Refs`.** A pull request opened by `forja-builder[bot]`, or by `forja-agent[bot]` on a
+  `revert/` branch, may start with `Refs #<issue>` instead of `Closes`, matching the branch's
+  `task-<n>`: only the proof that the failure is gone closes its issue (item 6).
+- **Exemptions.** A pull request those two Apps open is checked even on a `renovate/` or
+  `dependabot/` branch.
+
 ## Web pages
 
 Titles, descriptions, link previews, manifests and search rules follow
@@ -317,7 +344,8 @@ that an **autonomous agent** opens: an agent that runs on a timer or on an incid
 person in the session (Forja's night shift on `core`; the incident agent of `tenebris`, which
 runs since 2026-12-02). Its pull requests carry the label `source:agent` and wait for the
 owner's approval before they merge; for a feature, the spec pull request is approved before
-any code ([`ENGINEERING.md`](ENGINEERING.md), section 9).
+any code ([`ENGINEERING.md`](ENGINEERING.md), section 9). One exception, in
+`brunolemosdl/forja`: *Self-repair pipeline*.
 
 Every other pull request, opened by a session working with the owner, is reviewed by that
 session and merged by the merge workflow:

@@ -70,6 +70,11 @@
     "description": "Maintenance, docs, refactoring, tests, CI or dependencies"
   },
   {
+    "name": "security",
+    "color": "b60205",
+    "description": "Security fix or change: undoing it waits for the owner"
+  },
+  {
     "name": "dependencies",
     "color": "0366d6",
     "description": "Dependency update (Renovate)"
